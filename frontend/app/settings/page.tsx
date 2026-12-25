@@ -1,166 +1,98 @@
 "use client";
 
-import { useEffect } from "react";
-import { Sidebar } from "@/components/sidebar";
-import { Header } from "@/components/header";
-import { useAppStore, initModelPreference, type ModelPreference } from "@/lib/store";
-import { Settings, Cpu, CheckCircle2 } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Asterisk, CircleDashed, CloudOff, Gem, Zap, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import ProviderForm from "@/components/settings/ProviderForm";
+import { SignInButton } from "@/components/shell/Account";
+import { Button, inputClass, Message, Notice } from "@/components/ui";
+import { SettingsSkeleton } from "@/components/ui/skeletons";
+import { api } from "@/lib/api";
+import { setGuestLLM, useGuestLLM } from "@/lib/guest-llm";
+import { useLLMSettings } from "@/lib/queries";
+import type { LLMSettings, ProviderId } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
-interface ModelOption {
-  id: ModelPreference;
-  label: string;
-  description: string;
-  badge: string;
-  badgeColor: string;
-  icon: React.ReactNode;
-  pros: string[];
+const ICONS: Record<ProviderId, LucideIcon> = { default: Zap, gemini: Gem, openai: CircleDashed, anthropic: Asterisk };
+
+function BuiltIn({ settings, model, active }: { settings: LLMSettings; model: string; active: boolean }) {
+  const queryClient = useQueryClient();
+  const [choice, setChoice] = useState(model);
+  const save = useMutation({
+    mutationFn: async () => {
+      if (settings.signedIn) await api.setActive("default", choice);
+      else setGuestLLM({ provider: "default", model: choice });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["llm-settings"] }),
+  });
+
+  if (!settings.default.available) return <Notice tone="warn">The built-in AI is not set up on this server. Use your own API key instead.</Notice>;
+  return (
+    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+      <p className="text-sm leading-6 text-soft">Works without a key. It is shared by everyone, so each visitor gets {settings.default.dailyLimit} answers a day. If a model is busy, another one steps in.</p>
+      <div>
+        <label htmlFor="default-model" className="mb-2 block text-sm font-medium">Model</label>
+        <select id="default-model" value={choice} onChange={(e) => { setChoice(e.target.value); save.reset(); }} className={cn(inputClass, "font-mono")}>
+          {settings.default.models.map((m) => <option key={m}>{m}</option>)}
+        </select>
+      </div>
+      {save.isError && <Notice>{save.error.message}</Notice>}
+      {save.isSuccess && <Notice tone="ok">Saved. The built-in AI answers your questions.</Notice>}
+      <div className="border-t border-line pt-5"><Button type="submit" variant="primary" busy={save.isPending} disabled={active && choice === model}>{active ? "Save" : "Use built-in AI"}</Button></div>
+    </form>
+  );
 }
 
-const MODEL_OPTIONS: ModelOption[] = [
-  {
-    id: "openai",
-    label: "OpenAI GPT-4o mini",
-    description:
-      "Default — OpenAI model via OpenRouter. Set OPENROUTER_API_KEY and OPENAI_MODEL=openai/gpt-4o-mini.",
-    badge: "Default",
-    badgeColor: "#3b82f6",
-    icon: <Cpu className="w-5 h-5" />,
-    pros: ["Best reasoning", "Best citations", "Via OpenRouter"],
-  },
-  {
-    id: "openrouter",
-    label: "Google Gemini Flash-Lite",
-    description:
-      "Gemini via OpenRouter. Set OPENROUTER_MODEL=google/gemini-2.5-flash-lite.",
-    badge: "Alt",
-    badgeColor: "#f59e0b",
-    icon: <Settings className="w-5 h-5" />,
-    pros: ["Gemini Flash-Lite", "Lower cost", "Same OpenRouter key"],
-  },
-  // Groq disabled for now — re-enable when needed
-  // {
-  //   id: "groq",
-  //   label: "Groq · Llama 3.1 8B",
-  //   description: "Ultra-fast inference. Requires GROQ_API_KEY.",
-  //   badge: "Fast",
-  //   badgeColor: "#8b5cf6",
-  //   icon: <Zap className="w-5 h-5" />,
-  //   pros: ["Fastest responses", "Free tier"],
-  // },
-];
-
-export default function SettingsPage() {
-  const preferredModel = useAppStore((s) => s.preferredModel);
-  const setPreferredModel = useAppStore((s) => s.setPreferredModel);
-
-  useEffect(() => {
-    initModelPreference();
-  }, []);
+function ModelSettings({ settings }: { settings: LLMSettings }) {
+  const guest = useGuestLLM();
+  const choice = settings.signedIn ? undefined : guest;
+  const active: ProviderId = choice?.provider ?? settings.active;
+  const [tab, setTab] = useState<ProviderId>(active);
+  const provider = settings.providers.find((p) => p.id === tab);
+  const options = [{ id: "default" as const, label: "Built-in AI", note: "Free, no key needed" }, ...settings.providers];
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background-dark">
-      <Sidebar />
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Header breadcrumb={[{ label: "Settings" }]} />
-        <div className="flex-1 overflow-y-auto px-8 py-10 max-w-2xl mx-auto w-full">
-          {/* Page header */}
-          <div className="flex items-center gap-3 mb-8">
-            <Settings className="w-6 h-6 text-primary" />
-            <h1 className="text-2xl font-bold text-slate-100">Settings</h1>
-          </div>
-
-          {/* Model selection */}
-          <section>
-            <div className="mb-4">
-              <h2 className="text-base font-semibold text-slate-100 mb-1">AI Model</h2>
-              <p className="text-sm text-slate-400">
-                Choose which LLM powers Chat and Commit Q&amp;A. Both options use
-                OpenRouter — only OPENROUTER_API_KEY is required on the server.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {MODEL_OPTIONS.map((option) => {
-                const isSelected = preferredModel === option.id;
-                return (
-                  <button
-                    key={option.id}
-                    onClick={() => setPreferredModel(option.id)}
-                    className="w-full text-left rounded-xl p-5 transition-all"
-                    style={{
-                      background: isSelected ? "rgba(59,130,246,0.07)" : "#111116",
-                      border: isSelected
-                        ? "1.5px solid rgba(59,130,246,0.5)"
-                        : "1px solid #1e1e26",
-                    }}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        {/* Icon */}
-                        <div
-                          className="mt-0.5 p-2 rounded-lg flex-shrink-0"
-                          style={{
-                            background: isSelected
-                              ? "rgba(59,130,246,0.15)"
-                              : "rgba(255,255,255,0.05)",
-                            color: isSelected ? "#3b82f6" : "#64748b",
-                          }}
-                        >
-                          {option.icon}
-                        </div>
-
-                        <div>
-                          <div className="flex items-center gap-2 mb-0.5">
-                            <span className="font-semibold text-slate-100 text-sm">
-                              {option.label}
-                            </span>
-                            <span
-                              className="text-[10px] font-bold px-1.5 py-0.5 rounded"
-                              style={{
-                                background: `${option.badgeColor}22`,
-                                color: option.badgeColor,
-                              }}
-                            >
-                              {option.badge}
-                            </span>
-                          </div>
-                          <p className="text-slate-400 text-xs leading-relaxed mb-3">
-                            {option.description}
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            {option.pros.map((pro) => (
-                              <span
-                                key={pro}
-                                className="text-[11px] px-2 py-0.5 rounded-full"
-                                style={{
-                                  background: "rgba(255,255,255,0.05)",
-                                  color: "#94a3b8",
-                                }}
-                              >
-                                {pro}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Selected check */}
-                      {isSelected && (
-                        <CheckCircle2 className="w-5 h-5 flex-shrink-0 mt-1 text-blue-400" />
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <p className="mt-3 text-[11px] text-slate-600">
-              Preference saved locally in your browser. Changing it here instantly affects all
-              new queries — no page reload needed.
-            </p>
-          </section>
-        </div>
+    <div className="space-y-5">
+      <div role="tablist" aria-label="AI provider" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {options.map((o) => {
+          const Icon = ICONS[o.id];
+          return (
+            <button key={o.id} role="tab" id={`tab-${o.id}`} aria-selected={tab === o.id} aria-controls="provider-panel" onClick={() => setTab(o.id)} className={cn("card flex flex-col items-start p-4 text-left transition-colors", tab === o.id ? "border-brand/70! bg-raised/60" : "hover:border-line-strong")}>
+              <span className="flex w-full items-center justify-between">
+                <span className={cn("flex size-9 items-center justify-center rounded-lg", tab === o.id ? "bg-brand/15 text-brand" : "bg-raised text-soft")}><Icon className="size-4.5" /></span>
+                {active === o.id && <span className="flex items-center gap-1.5 rounded-full bg-ok/12 px-2 py-0.5 text-[11px] font-medium text-ok"><span className="size-1.5 rounded-full bg-ok" />In use</span>}
+              </span>
+              <span className="mt-3.5 text-sm font-semibold">{o.label}</span><span className="mt-0.5 text-xs text-dim">{o.note}</span>
+            </button>
+          );
+        })}
       </div>
+      <div role="tabpanel" id="provider-panel" aria-labelledby={`tab-${tab}`} key={tab} className="card animate-appear p-5 md:p-7">
+        {provider
+          ? <ProviderForm key={provider.id} provider={provider} signedIn={settings.signedIn} active={active === provider.id} />
+          : <BuiltIn settings={settings} active={active === "default"} model={choice?.provider === "default" && choice.model ? choice.model : settings.default.model} />}
+      </div>
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  const { data, error, refetch } = useLLMSettings();
+  if (error) return <Message icon={CloudOff} title="Settings could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
+  return (
+    <div className="mx-auto max-w-4xl px-5 py-10 md:py-14">
+      <h1 className="text-[28px] font-semibold tracking-tight">AI model</h1>
+      <p className="mt-2 mb-7 max-w-2xl leading-7 text-soft">Choose who writes summaries and answers your questions: the built-in AI, or your own OpenAI, Claude or Gemini account.</p>
+      {!data ? <SettingsSkeleton /> : (
+        <>
+          {!data.signedIn && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 card">
+              <p className="text-sm text-soft">Sign in to save your key and use it on every device.</p><SignInButton />
+            </div>
+          )}
+          <ModelSettings key={String(data.signedIn)} settings={data} />
+        </>
+      )}
     </div>
   );
 }

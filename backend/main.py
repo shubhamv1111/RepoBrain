@@ -1,104 +1,60 @@
-"""
-RepoBrain Backend — FastAPI Application Entry Point
-"""
+"""RepoBrain API entry point."""
 
-import ssl_setup  # noqa: F401 — OS TLS trust store for MongoDB on Windows
+import ssl_setup  # noqa: F401  (use the OS certificate store; must load first)
 
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config import get_settings
-from database import connect_db, close_db
+from database import close_db, connect_db, prepare_db
+from routers import chat, insights, repos, settings
+from services.llm.client import warm_up
 
-from routers import repos, overview, chat, insights, auth
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("repobrain")
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Startup and shutdown events."""
+async def lifespan(_: FastAPI):
     await connect_db()
-    print("✓ RepoBrain backend started")
+    # Slow preparations run in the background, so the server answers straight away.
+    tasks = [asyncio.create_task(prepare_db()), asyncio.create_task(asyncio.to_thread(warm_up))]
     yield
+    for task in tasks:
+        task.cancel()
     await close_db()
-    print("✓ RepoBrain backend stopped")
 
 
-app = FastAPI(
-    title="RepoBrain API",
-    description="AI-powered GitHub repository analyser with RAG-based Q&A",
-    version="1.0.0",
-    lifespan=lifespan,
-)
+app = FastAPI(title="RepoBrain API", version="2.0.0", lifespan=lifespan)
 
-# ── CORS ─────────────────────────────────────────────────────
-settings = get_settings()
-_origins = {
-    o.strip()
-    for o in f"{settings.allowed_origins},{settings.frontend_url}".split(",")
-    if o.strip()
-}
-_origins.update(
-    {
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3001",
-    }
-)
-ALLOWED_ORIGINS = sorted(_origins)
 
+@app.middleware("http")
+async def catch_unhandled_errors(request: Request, call_next):
+    """Turn crashes into JSON inside the CORS layer, so browsers can read them."""
+    try:
+        return await call_next(request)
+    except Exception:
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": "Something went wrong on the server"}, status_code=500)
+
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
+    allow_origins=get_settings().cors_origins,
     allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "X-Guest-Id"],
+    max_age=86400,
 )
 
-
-@app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(request: Request, exc: StarletteHTTPException):
-    origin = request.headers.get("origin")
-    headers = {}
-    if origin in ALLOWED_ORIGINS:
-        headers["Access-Control-Allow-Origin"] = origin
-        headers["Access-Control-Allow-Credentials"] = "true"
-        headers["Vary"] = "Origin"
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"detail": exc.detail},
-        headers=headers,
-    )
-
-
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
-    """Ensure CORS headers on 500s — otherwise browsers report a CORS error."""
-    origin = request.headers.get("origin")
-    headers = {}
-    if origin in ALLOWED_ORIGINS:
-        headers["Access-Control-Allow-Origin"] = origin
-        headers["Access-Control-Allow-Credentials"] = "true"
-        headers["Vary"] = "Origin"
-    print(f"Unhandled error on {request.method} {request.url.path}: {exc}")
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Internal server error"},
-        headers=headers,
-    )
-
-
-# ── Routers ──────────────────────────────────────────────────
-app.include_router(repos.router, prefix="/api", tags=["repos"])
-app.include_router(overview.router, prefix="/api", tags=["overview"])
-app.include_router(chat.router, prefix="/api", tags=["chat"])
-app.include_router(insights.router, prefix="/api", tags=["insights"])
-app.include_router(auth.router, prefix="/api", tags=["auth"])
+for module in (repos, chat, insights, settings):
+    app.include_router(module.router, prefix="/api")
 
 
 @app.get("/health")

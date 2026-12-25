@@ -1,121 +1,113 @@
-"""
-RepoBrain — Dependency Graph Generator
-Extract import/require statements to build a file-level dependency graph.
-"""
+"""Find which files import each other."""
 
+from __future__ import annotations
+
+import posixpath
 import re
-from typing import Any, Optional
+from collections import Counter
+
+from services.paths import is_support
+
+MAX_NODES = 400
+
+_PY_IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)|import[ \t]+([\w., \t]+))", re.M)
+_JS_IMPORT = re.compile(
+    r"""(?:^|[;\s])(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|(?:^|[;\s])import\s*['"]([^'"]+)['"]|"""
+    r"""\b(?:import|require)\(\s*['"]([^'"]+)['"]\s*\)"""
+)
+_JS_ENDINGS = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte",
+               "/index.ts", "/index.tsx", "/index.js", "/index.jsx")
 
 
-def _extract_python_imports(content: str, file_path: str) -> list[str]:
-    """Extract import targets from Python files."""
-    imports = []
-    for line in content.split("\n"):
-        line = line.strip()
-        # Skip stdlib / third-party single-word imports (no dots indicating package path)
-        # from X import Y
-        m = re.match(r"^from\s+([\w.]+)\s+import", line)
-        if m:
-            # Only include relative-looking dotted paths (e.g. services.auth, not os)
-            module = m.group(1)
-            if "." in module or module.startswith("."):
-                imports.append(module.lstrip(".").replace(".", "/"))
+def _python_targets(content: str, path: str, paths: set[str]) -> set[str]:
+    folder = posixpath.dirname(path)
+
+    def find(base: str) -> str | None:
+        return next((c for c in (f"{base}.py", f"{base}/__init__.py") if c in paths), None)
+
+    def resolve(module: str) -> str | None:
+        """Look for a module next to this file, then in each parent folder."""
+        relative = module.replace(".", "/")
+        here = folder
+        while True:
+            if hit := find(posixpath.join(here, relative)):
+                return hit
+            if not here:
+                return find(f"src/{relative}")
+            here = posixpath.dirname(here)
+
+    targets = set()
+    for match in _PY_IMPORT.finditer(content):
+        module, names, plain = match.groups()
+        if plain:
+            targets.update(resolve(p.split(" as ")[0].strip()) for p in plain.split(",") if p.strip())
             continue
-        # import X
-        m = re.match(r"^import\s+([\w.]+)", line)
-        if m:
-            module = m.group(1)
-            if "." in module:
-                imports.append(module.replace(".", "/"))
-    return imports
+        imported = [n.split(" as ")[0].strip() for n in names.strip("() \n").split(",")]
+        imported = [n for n in imported if n.isidentifier()]
+        dots = len(module) - len(module.lstrip("."))
+        if dots:
+            base = folder
+            for _ in range(dots - 1):
+                base = posixpath.dirname(base)
+            base = posixpath.join(base, module.lstrip(".").replace(".", "/")).rstrip("/")
+            hits = [find(posixpath.join(base, n)) for n in imported]
+            targets.update(h for h in hits if h)
+            if not any(hits):
+                targets.add(find(base))
+        else:
+            hits = [resolve(f"{module}.{n}") for n in imported]  # from package import module
+            targets.update(h for h in hits if h)
+            if not any(hits):
+                targets.add(resolve(module))
+    return {t for t in targets if t and t != path}
 
 
-def _extract_js_ts_imports(content: str, file_path: str) -> list[str]:
-    """Extract import/require targets from JS/TS files."""
-    imports = []
-    patterns = [
-        r"""import\s+.*?\s+from\s+['"](\..*?)['"]""",
-        r"""import\s*\(['"](\..*?)['"]\)""",
-        r"""require\s*\(['"](\..*?)['"]\)""",
-    ]
-    for pattern in patterns:
-        for m in re.finditer(pattern, content):
-            target = m.group(1)
-            # Skip parent-directory imports — can't resolve without full path
-            if target.startswith("../"):
-                continue
-            # Strip leading ./
-            if target.startswith("./"):
-                target = target[2:]
-            # Strip known extensions so matching works regardless of .js/.ts/.tsx
-            target = re.sub(r"\.(js|jsx|ts|tsx)$", "", target)
-            if target:
-                imports.append(target)
-    return imports
-
-
-def build_dependency_graph(files: list[dict[str, Any]]) -> dict[str, Any]:
-    """
-    Build a dependency graph from file contents.
-
-    Args:
-        files: list of { path, content, language }
-
-    Returns:
-        { nodes: [...], edges: [...] } for react-flow
-    """
-    file_paths = {f["path"] for f in files}
-    edges: list[dict[str, str]] = []
-    edge_id: int = 0
-
-    for f in files:
-        if f["language"] == "python":
-            imports = _extract_python_imports(f["content"], f["path"])
-        elif f["language"] in ("javascript", "typescript"):
-            imports = _extract_js_ts_imports(f["content"], f["path"])
+def _js_targets(content: str, path: str, paths: set[str]) -> set[str]:
+    folder = posixpath.dirname(path)
+    parts = path.split("/")
+    targets = set()
+    for match in _JS_IMPORT.finditer(content):
+        spec = next(g for g in match.groups() if g)
+        if spec.startswith("."):
+            bases = [posixpath.normpath(posixpath.join(folder, spec))]
+        elif spec.startswith(("@/", "~/")):
+            # The alias usually means the app root or its src folder, wherever that is.
+            roots = ["/".join(parts[:i]) for i in range(len(parts) - 1, -1, -1)]
+            bases = [posixpath.join(r, s, spec[2:]) for r in roots for s in ("", "src")]
         else:
             continue
+        candidates = (c for b in bases for e in _JS_ENDINGS for c in (b + e, re.sub(r"\.m?js$", ".ts", b) + e))
+        if hit := next((c for c in candidates if c in paths), None):
+            targets.add(hit)
+    targets.discard(path)
+    return targets
 
-        for imp in imports:
-            # Strip extensions from both sides for flexible matching
-            imp_stem = re.sub(r"\.(js|jsx|ts|tsx|py)$", "", imp)
-            for fp in file_paths:
-                fp_stem = re.sub(r"\.(js|jsx|ts|tsx|py)$", "", fp)
-                # Match exact stem or path ending with /imp_stem
-                if fp_stem == imp_stem or fp_stem.endswith("/" + imp_stem):
-                    edge_id += 1  # type: ignore[operator]
-                    edge = {
-                        "id": f"e{edge_id}",
-                        "source": f["path"],  # type: ignore[index]
-                        "target": fp,
-                    }
-                    edges.append(edge)
-                    break
 
-    # Build nodes from files that have connections
-    connected_files = set()
-    for e in edges:
-        connected_files.add(e["source"])
-        connected_files.add(e["target"])
+def find_imports(files: list[dict]) -> dict[str, set[str]]:
+    """Map each file to the repository files it imports."""
+    paths = {f["path"] for f in files}
+    graph = {}
+    for f in files:
+        if f["language"] == "python":
+            graph[f["path"]] = _python_targets(f["content"], f["path"], paths)
+        elif f["language"] in ("javascript", "typescript", "vue", "svelte"):
+            graph[f["path"]] = _js_targets(f["content"], f["path"], paths)
+    return graph
 
-    nodes: list[dict[str, Any]] = []
-    for fp in connected_files:
-        file_info = next((f for f in files if f["path"] == fp), None)
-        summary = ""
-        if file_info:
-            lines = file_info["content"].split("\n")
-            # Use first docstring/comment as summary
-            for line in lines[:10]:
-                stripped = line.strip()
-                if stripped.startswith(("#", "//", "/*", '"""', "'''")) and len(stripped) > 3:
-                    summary = stripped.lstrip("#/ *\"'").strip()
-                    break
 
-        name = fp.split("/")[-1]
-        nodes.append({
-            "id": fp,
-            "data": {"label": name, "summary": summary or f"Module: {name}"},
-            "position": {"x": 0, "y": 0},
-        })
+def build_dependency_graph(files: list[dict], imports: dict[str, set[str]]) -> dict:
+    """List connected files, the ones that most others rely on first, and the links between them."""
+    edges = [(a, b) for a, targets in imports.items() for b in sorted(targets)]
+    uses, used_by = Counter(a for a, _ in edges), Counter(b for _, b in edges)
+    lines = {f["path"]: f["lines"] for f in files}
 
-    return {"nodes": nodes[:50], "edges": edges[:100]}  # type: ignore[index]
+    ranked = sorted({n for e in edges for n in e}, key=lambda n: (is_support(n), -used_by[n], -uses[n], n))
+    kept = set(ranked[:MAX_NODES])
+    return {
+        "totalConnected": len(ranked),
+        "nodes": [
+            {"id": n, "lines": lines.get(n, 0), "uses": uses[n], "usedBy": used_by[n], "support": is_support(n)}
+            for n in ranked[:MAX_NODES]
+        ],
+        "edges": [{"source": a, "target": b} for a, b in edges if a in kept and b in kept],
+    }

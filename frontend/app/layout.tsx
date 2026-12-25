@@ -1,31 +1,25 @@
-import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
-import './globals.css';
-import Providers from '@/components/Providers';
+import type { Metadata, Viewport } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import "./globals.css";
+import Providers from "@/components/Providers";
+import AppShell from "@/components/shell/AppShell";
 
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-sans',
-});
+const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 export const metadata: Metadata = {
-  title: 'RepoBrain - Understand any repository, instantly.',
-  description: 'Analyze, index, and chat with your codebase in seconds.',
+  title: { default: "RepoBrain", template: "%s · RepoBrain" },
+  description: "Understand any GitHub repository: ask questions, browse the code and see how it fits together.",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export const viewport: Viewport = { themeColor: "#0f1012" };
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
-      <body
-        className={`${inter.variable} font-sans antialiased bg-background-dark text-slate-100`}
-        suppressHydrationWarning
-      >
+    <html lang="en" className={`${geist.variable} ${geistMono.variable}`}>
+      <body suppressHydrationWarning>
         <Providers>
-          {children}
+          <AppShell>{children}</AppShell>
         </Providers>
       </body>
     </html>

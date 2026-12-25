@@ -1,29 +1,16 @@
 "use client";
 
-import { Sidebar } from "@/components/sidebar";
-import { Header } from "@/components/header";
-import { useAppStore } from "@/lib/store";
+import { useParams } from "next/navigation";
+import RepoGate from "@/components/repo/RepoGate";
+import RepoHeader from "@/components/repo/RepoHeader";
 
 export default function RepoLayout({ children }: { children: React.ReactNode }) {
-  const currentRepo = useAppStore((s) => s.currentRepo);
-
-  // Build breadcrumb from the current repo if available
-  const breadcrumb = currentRepo
-    ? [
-        { label: currentRepo.owner },
-        { label: currentRepo.name },
-      ]
-    : [{ label: "Repository" }];
-
+  const { id } = useParams<{ id: string }>();
   return (
-    <div className="flex h-screen overflow-hidden bg-background-dark">
-      <Sidebar />
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Header breadcrumb={breadcrumb} />
-        {/* This wrapping div fills the remaining height below the header */}
-        <div className="flex-1 overflow-hidden">
-          {children}
-        </div>
+    <div className="flex h-full flex-col">
+      <RepoHeader repoId={id} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <RepoGate key={id} repoId={id}>{children}</RepoGate>
       </div>
     </div>
   );

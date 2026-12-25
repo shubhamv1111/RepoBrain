@@ -1,274 +1,127 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import { ExternalLink, MessageSquare, BarChart3, RefreshCw } from "lucide-react";
-import { getRepoOverview } from "@/lib/api";
-import { useAppStore } from "@/lib/store";
-import MetricsGrid from "@/components/overview/MetricsGrid";
-import AISummaryCard from "@/components/overview/AISummaryCard";
-import LanguageBreakdown from "@/components/overview/LanguageBreakdown";
-import FileTree from "@/components/overview/FileTree";
-import FilePreview from "@/components/overview/FilePreview";
-import ArchitectureDiagram from "@/components/overview/ArchitectureDiagram";
-import type { OverviewData } from "@/types";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, BookOpenText, Loader2, Lock, MessageSquare, Network } from "lucide-react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import AskBox from "@/components/repo/AskBox";
+import Diagram from "@/components/repo/Diagram";
+import { Button, Panel, Skeleton } from "@/components/ui";
+import OwnerAvatar from "@/components/ui/OwnerAvatar";
+import { api } from "@/lib/api";
+import { useRepo } from "@/lib/queries";
+import type { RepoOverview } from "@/lib/types";
+import { askHref, codeHref, LANGUAGE_COLORS, languageName, timeAgo } from "@/lib/utils";
 
-export default function RepoOverviewPage() {
-  const params = useParams();
-  const router = useRouter();
-  const repoId = params.id as string;
+const STARTERS = ["How do I install and run it?", "Where does execution start, and what happens next?", "What changed in the latest commits?"];
 
-  const [data, setData] = useState<OverviewData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [indexing, setIndexing] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const setCurrentRepo = useAppStore((s) => s.setCurrentRepo);
-  const addRecentRepo = useAppStore((s) => s.addRecentRepo);
+/** The summary is plain text, except that file names come in `backticks`. */
+const withCode = (text: string) =>
+  text.split("`").map((part, i) => (i % 2 ? <code key={i} className="rounded-md border border-line bg-raised px-1.5 py-0.5 font-mono text-[0.86em]">{part}</code> : part));
 
-  useEffect(() => {
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+function Summary({ repo }: { repo: RepoOverview }) {
+  const queryClient = useQueryClient();
+  const rewrite = useMutation({
+    mutationFn: () => api.rewriteSummary(repo.id),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["repo", repo.id] }),
+  });
 
-    const loadOverview = () => {
-      setError(null);
-      getRepoOverview(repoId)
-        .then((res) => {
-          if (cancelled) return;
-          setIndexing(false);
-          setData(res.data);
-          if (res.data.repo) {
-            const repo = {
-              _id: res.data.repo.id,
-              repoUrl: res.data.repo.repoUrl,
-              owner: res.data.repo.owner,
-              name: res.data.repo.name,
-              status: res.data.repo.status as OverviewData["repo"]["status"],
-              isPublic: true,
-              ownerId: null,
-              metrics: res.data.metrics,
-              languages: res.data.languages,
-              summary: res.data.summary,
-              keyModules: res.data.keyModules,
-              mermaidDiagram: res.data.mermaidDiagram,
-              chromaCollectionId: "",
-              error: null,
-              indexedAt: "",
-              createdAt: "",
-            };
-            setCurrentRepo(repo);
-            addRecentRepo(repo);
-          }
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return;
-          const axiosErr = err as {
-            response?: { status?: number; data?: { detail?: string } };
-          };
-          const detail = axiosErr.response?.data?.detail ?? "";
-          const status = axiosErr.response?.status;
-
-          if (
-            status === 400 &&
-            typeof detail === "string" &&
-            detail.toLowerCase().includes("not ready")
-          ) {
-            setIndexing(true);
-            setData(null);
-            retryTimer = setTimeout(loadOverview, 3000);
-            return;
-          }
-
-          setIndexing(false);
-          if (status === 404) {
-            setError("Repository not found.");
-          } else if (typeof detail === "string" && detail) {
-            setError(detail);
-          } else {
-            setError("Failed to load repository. Check that the backend is running.");
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    };
-
-    setLoading(true);
-    loadOverview();
-
-    return () => {
-      cancelled = true;
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, [repoId, setCurrentRepo, addRecentRepo]);
-
-  if (loading && !indexing) {
+  if (repo.summary) return <p className="max-w-3xl text-[17px] leading-8 text-pretty text-fg/90">{withCode(repo.summary)}</p>;
+  if (repo.aiStatus === "pending") {
     return (
-      <div className="p-7 space-y-4">
-        <div className="skeleton h-8 w-48" />
-        <div className="grid grid-cols-3 gap-3">
-          <div className="skeleton h-20" />
-          <div className="skeleton h-20" />
-          <div className="skeleton h-20" />
+      <div className="max-w-3xl space-y-3" role="status" aria-label="Writing the summary">
+        <Skeleton className="h-4" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" />
+        <p className="flex items-center gap-2 pt-1 text-sm text-dim"><Loader2 className="size-3.5 animate-spin text-brand" /> Writing the summary. Everything else is ready to use.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="max-w-3xl">
+      {repo.description && <p className="mb-3 text-[17px] leading-8 text-fg/90">{repo.description}</p>}
+      <div className="flex flex-wrap items-center gap-3 text-sm text-soft">
+        <span>{rewrite.error?.message ?? repo.aiError ?? "The AI summary is missing."}</span>
+        <Button busy={rewrite.isPending} onClick={() => rewrite.mutate()}>Write summary</Button>
+      </div>
+    </div>
+  );
+}
+
+function Facts({ repo }: { repo: RepoOverview }) {
+  const languages = repo.languages.filter((l) => l.percent >= 1).slice(0, 5);
+  const color = (name: string) => LANGUAGE_COLORS[name] ?? "#6d727c";
+  const numbers = [[repo.metrics!.files, "Files"], [repo.metrics!.lines, "Lines"], [repo.metrics!.symbols, "Functions, classes"], ...(repo.stars ? [[repo.stars, "GitHub stars"] as const] : [])] as [number, string][];
+  return (
+    <section aria-label="Facts" className="card grid gap-x-10 gap-y-5 p-5 md:grid-cols-[auto_minmax(0,1fr)] md:items-center">
+      <dl className="flex flex-wrap gap-x-8 gap-y-4">
+        {numbers.map(([n, label]) => <div key={label} className="flex flex-col-reverse"><dt className="text-xs text-dim">{label}</dt><dd className="text-lg font-semibold tabular-nums">{n.toLocaleString("en")}</dd></div>)}
+      </dl>
+      {languages.length > 0 && (
+        <div>
+          <div aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-full">{languages.map((l) => <span key={l.name} className="min-w-1" style={{ flexGrow: l.percent, background: color(l.name) }} />)}</div>
+          <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-soft">{languages.map((l) => <li key={l.name} className="flex items-center gap-2"><span aria-hidden className="size-2 rounded-full" style={{ background: color(l.name) }} />{languageName(l.name)} <span className="text-dim tabular-nums">{Math.round(l.percent)}%</span></li>)}</ul>
         </div>
-        <div className="skeleton h-40" />
-      </div>
-    );
-  }
+      )}
+    </section>
+  );
+}
 
-  if (indexing) {
-    return (
-      <div className="flex flex-col items-center justify-center h-[60vh] gap-3">
-        <RefreshCw className="w-6 h-6 animate-spin" style={{ color: "var(--rb-text-muted)" }} />
-        <p style={{ color: "var(--rb-text-muted)" }}>Indexing repository…</p>
-      </div>
-    );
-  }
+function ReadingPath({ repo }: { repo: RepoOverview }) {
+  const last = repo.readingPath.length - 1;
+  return (
+    <Panel title="Read these first" icon={BookOpenText}>
+      {last < 0 && <p className="p-5 text-sm text-soft">There is no source code to read here. <Link href={`/repo/${repo.id}/code`} className="text-brand hover:underline">Browse all files</Link></p>}
+      <ol className="p-2">
+        {repo.readingPath.map(({ path, why }, i) => (
+          <li key={path} className="relative">
+            {i < last && <span aria-hidden className="absolute top-10 bottom-[-12px] left-[25px] w-px bg-line-strong" />}
+            <Link href={codeHref(repo.id, { path })} className="group flex items-start gap-4 rounded-lg px-3 py-3 transition-colors hover:bg-raised/70">
+              <span className="relative flex size-7 shrink-0 items-center justify-center rounded-full border border-line-strong bg-panel text-xs font-semibold tabular-nums transition-colors group-hover:border-brand group-hover:text-brand">{i + 1}</span>
+              <span className="min-w-0 flex-1"><span className="block truncate font-mono text-[13px] leading-6">{path}</span><span className="block text-sm leading-6 text-soft">{why}</span></span>
+              <ArrowRight className="mt-1.5 size-4 shrink-0 -translate-x-1 text-brand opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100" />
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </Panel>
+  );
+}
 
-  if (!data) {
-    return (
-      <div className="flex flex-col items-center justify-center h-[60vh] gap-3">
-        <p style={{ color: "var(--rb-text-muted)" }}>{error ?? "Repository not found"}</p>
-        <button
-          type="button"
-          onClick={() => router.push("/")}
-          className="text-sm text-primary hover:underline"
-        >
-          Go home
-        </button>
-      </div>
-    );
-  }
+export default function OverviewPage() {
+  const { id } = useParams<{ id: string }>();
+  const { data: repo } = useRepo(id);
+  if (!repo?.metrics) return null;
 
   return (
-    <div className="flex h-full">
-      {/* LEFT — File Explorer */}
-      <div
-        className="flex-shrink-0 overflow-y-auto py-3"
-        style={{
-          width: "220px",
-          borderRight: "1px solid var(--rb-border)",
-        }}
-      >
-        <FileTree
-          tree={data.fileTree}
-          onSelectFile={setSelectedFile}
-          selectedPath={selectedFile ?? undefined}
-        />
-      </div>
-
-      {/* CENTER — Main content */}
-      <div className="flex-1 overflow-y-auto p-7 space-y-3">
-        {/* Repo header */}
-        <div className="flex items-center gap-3 mb-2">
-          <h1
-            className="text-[18px] font-medium"
-            style={{ color: "var(--rb-text-primary)" }}
-          >
-            {data.repo.name}
-          </h1>
-          {data.languages[0] && (
-            <span
-              className="text-[12px] px-2 py-0.5 rounded"
-              style={{
-                background: "#1a2744",
-                color: "#60a5fa",
-              }}
-            >
-              {data.languages[0].name}
-            </span>
-          )}
-          <a
-            href={data.repo.repoUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="ml-auto"
-          >
-            <ExternalLink size={16} style={{ color: "var(--rb-text-muted)" }} />
-          </a>
-        </div>
-
-        {/* Action row */}
-        <div className="flex items-center gap-2 mb-4">
-          <button
-            onClick={() => router.push(`/repo/${repoId}/chat`)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] cursor-pointer"
-            style={{ background: "var(--rb-blue)", color: "#fff" }}
-          >
-            <MessageSquare size={14} /> Chat with Repo
-          </button>
-          <button
-            onClick={() => router.push(`/repo/${repoId}/insights`)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] cursor-pointer"
-            style={{ border: "1px solid var(--rb-border)", color: "var(--rb-text-secondary)", background: "transparent" }}
-          >
-            <BarChart3 size={14} /> View Insights
-          </button>
-          <button
-            className="flex items-center gap-1.5 px-2 py-1.5 text-[13px] cursor-pointer ml-2"
-            style={{ color: "var(--rb-text-muted)", background: "transparent", border: "none" }}
-          >
-            <RefreshCw size={14} /> Re-index
-          </button>
-        </div>
-
-        {/* Metrics */}
-        <MetricsGrid metrics={data.metrics} />
-
-        {/* AI Summary */}
-        <AISummaryCard summary={data.summary} keyModules={data.keyModules} />
-
-        {/* File Preview or Language Breakdown */}
-        {selectedFile ? (
-          <div
-            className="rounded-lg overflow-hidden"
-            style={{
-              background: "var(--rb-bg-card)",
-              border: "1px solid var(--rb-border)",
-              height: "400px",
-            }}
-          >
-            <FilePreview repoId={repoId} filePath={selectedFile} />
+    <div className="mx-auto max-w-5xl animate-rise space-y-7 px-4 py-8 md:px-6 md:py-10">
+      <header>
+        <div className="mb-6 flex items-center gap-4">
+          <OwnerAvatar owner={repo.owner} className="size-12 rounded-xl" />
+          <div className="min-w-0">
+            <p className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight"><span className="truncate">{repo.name}</span>{!repo.isPublic && <span className="flex items-center gap-1.5 rounded-full border border-line-strong px-2.5 py-0.5 text-xs font-medium tracking-normal text-soft"><Lock className="size-3" /> Private</span>}</p>
+            <p className="text-sm text-dim">{repo.owner}{repo.indexedAt && `, code from ${timeAgo(repo.indexedAt)}`}</p>
           </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3">
-            <LanguageBreakdown languages={data.languages} />
-            <div
-              className="p-5 rounded-lg"
-              style={{ background: "var(--rb-bg-card)", border: "1px solid var(--rb-border)" }}
-            >
-              <p className="text-[12px] mb-3" style={{ color: "var(--rb-text-secondary)" }}>
-                Key Metrics
-              </p>
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span className="text-[13px]" style={{ color: "var(--rb-text-muted)" }}>Total Files</span>
-                  <span className="text-[13px]" style={{ color: "var(--rb-text-primary)" }}>{data.metrics.filesIndexed}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[13px]" style={{ color: "var(--rb-text-muted)" }}>Functions</span>
-                  <span className="text-[13px]" style={{ color: "var(--rb-text-primary)" }}>{data.metrics.functionsFound}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[13px]" style={{ color: "var(--rb-text-muted)" }}>Chunks</span>
-                  <span className="text-[13px]" style={{ color: "var(--rb-text-primary)" }}>{data.metrics.chunksStored}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        </div>
+        <Summary repo={repo} />
+      </header>
+      <Facts repo={repo} />
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <ReadingPath repo={repo} />
+        <Panel title="Ask a question" icon={MessageSquare}>
+          <div className="p-4 pb-3"><AskBox repoId={id} placeholder="How does it work?" /></div>
+          <ul className="px-2 pb-2">
+            {STARTERS.map((q) => (
+              <li key={q}><Link href={askHref(id, q)} className="group flex items-start gap-3 rounded-lg px-3 py-2 text-sm leading-6 text-soft transition-colors hover:bg-raised/70 hover:text-fg"><span className="flex-1">{q}</span><ArrowRight className="mt-1 size-4 shrink-0 text-dim group-hover:text-brand" /></Link></li>
+            ))}
+          </ul>
+        </Panel>
       </div>
 
-      {/* RIGHT — Architecture */}
-      <div
-        className="flex-shrink-0 overflow-y-auto p-4 space-y-3"
-        style={{
-          width: "260px",
-          borderLeft: "1px solid var(--rb-border)",
-        }}
-      >
-        <ArchitectureDiagram mermaidDiagram={data.mermaidDiagram} />
-      </div>
+      <Panel title="How the parts fit together" icon={Network} aside={repo.mermaidDiagram && <span className="text-xs text-dim">{repo.diagramSource === "ai" ? "Drawn by AI from the code structure" : "Folders that import each other"}</span>}>
+        <div className="p-5">
+          {repo.mermaidDiagram ? <Diagram code={repo.mermaidDiagram} /> : <p className="text-sm text-dim">{repo.aiStatus === "pending" ? "Drawing the diagram." : "There is not enough structure to draw a diagram."}</p>}
+        </div>
+      </Panel>
     </div>
   );
 }

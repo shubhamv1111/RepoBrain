@@ -1,116 +1,64 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import dynamic from "next/dynamic";
-import { getRepoInsights } from "@/lib/api";
-import IssuesPanel from "@/components/insights/IssuesPanel";
-import CommitQA from "@/components/insights/CommitQA";
-import HotspotsPanel from "@/components/insights/HotspotsPanel";
-import MermaidDiagram from "@/components/insights/MermaidDiagram";
-import type { InsightsData } from "@/types";
+import { Activity, CloudOff, Network, ShieldAlert } from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import Commits from "@/components/insights/Commits";
+import Connections from "@/components/insights/Connections";
+import FileBars from "@/components/insights/FileBars";
+import Issues from "@/components/insights/Issues";
+import { Button, Message } from "@/components/ui";
+import { InsightsContentSkeleton, InsightsSkeleton } from "@/components/ui/skeletons";
+import { useInsights, useRepo } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 
-const DependencyGraph = dynamic(
-  () => import("@/components/insights/DependencyGraph"),
-  { ssr: false, loading: () => <div className="skeleton h-[380px]" /> }
-);
+const VIEWS = {
+  connections: ["Connections", "Which files depend on each other. Files used by many others deserve the most care when you change them.", Network],
+  issues: ["Possible issues", "Found by automatic checks. They point to places worth a look and are not a security audit.", ShieldAlert],
+  activity: ["Activity", "What has been worked on lately. Code that changes often is where bugs tend to appear.", Activity],
+} as const;
+type View = keyof typeof VIEWS;
 
-export default function InsightsPage() {
-  const params = useParams();
-  const repoId = params.id as string;
+function Insights() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const params = useSearchParams();
+  const { data: repo } = useRepo(id);
+  const { data, error, refetch } = useInsights(id);
+  const asked = params.get("view");
+  const view: View = asked && asked in VIEWS ? (asked as View) : "connections";
+  const href = (v: View, file?: string) => `/repo/${id}/insights?view=${v}${file ? `&file=${encodeURIComponent(file)}` : ""}`;
 
-  const [data, setData] = useState<InsightsData | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    getRepoInsights(repoId)
-      .then((res) => setData(res.data))
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [repoId]);
-
-  if (loading) {
-    return (
-      <div className="p-7 space-y-4">
-        <div className="skeleton h-[380px]" />
-        <div className="grid grid-cols-2 gap-4">
-          <div className="skeleton h-[200px]" />
-          <div className="skeleton h-[200px]" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!data) {
-    return (
-      <div className="flex items-center justify-center h-[60vh]">
-        <p style={{ color: "var(--rb-text-muted)" }}>No insights data available</p>
-      </div>
-    );
-  }
-
+  if (error) return <Message icon={CloudOff} title="Insights could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
   return (
-    <div className="p-7">
-      <div className="flex gap-4" style={{ minHeight: "calc(100vh - 200px)" }}>
-        {/* LEFT — 55% */}
-        <div className="space-y-4" style={{ flex: "0 0 55%" }}>
-          {/* Architecture Diagram */}
-          <div
-            className="p-5 rounded-lg"
-            style={{
-              background: "var(--rb-bg-card)",
-              border: "1px solid var(--rb-border)",
-            }}
-          >
-            <div className="flex items-center gap-2 mb-3">
-              <span className="text-[12px]" style={{ color: "var(--rb-text-secondary)" }}>
-                Architecture
-              </span>
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded"
-                style={{ background: "#1e1432", color: "var(--rb-purple)" }}
-              >
-                AI
-              </span>
-            </div>
-            <MermaidDiagram diagram={data.mermaidDiagram} />
+    <div className="mx-auto max-w-6xl px-4 py-8 md:px-6">
+      <nav aria-label="Insights" className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl border border-line bg-panel p-1">
+        {(Object.keys(VIEWS) as View[]).map((v) => { const Icon = VIEWS[v][2]; return (
+          <Link key={v} href={href(v)} aria-current={v === view ? "page" : undefined} className={cn("flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm whitespace-nowrap transition-colors", v === view ? "bg-raised font-medium text-fg" : "text-soft hover:text-fg")}>
+            <Icon className={cn("hidden size-4 sm:block", v === view ? "text-brand" : "text-dim")} />{VIEWS[v][0]}{v === "issues" && !!data?.issues.items.length && <span className="text-xs text-dim tabular-nums">{data.issues.items.length}</span>}
+          </Link>
+        ); })}
+      </nav>
+      <p className="mt-4 mb-6 max-w-2xl text-sm leading-6 text-soft">{VIEWS[view][1]}</p>
+
+      {!data ? <InsightsContentSkeleton view={view} />
+        : view === "connections" ? <Connections repoId={id} graph={data.dependencyGraph} selected={params.get("file")} onSelect={(file) => router.push(href("connections", file), { scroll: false })} />
+        : view === "issues" ? (
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <Issues repoId={id} issues={data.issues} />
+            <FileBars repoId={id} title="Largest files" note="Without tests" unit="line" files={data.hotspots.largestFiles} empty="No source files were found." />
           </div>
-
-          {/* Dependency Graph */}
-          <div
-            className="rounded-lg overflow-hidden"
-            style={{
-              background: "var(--rb-bg-card)",
-              border: "1px solid var(--rb-border)",
-              height: "380px",
-            }}
-          >
-            <div className="flex items-center gap-2 px-5 pt-4 pb-2">
-              <span className="text-[12px]" style={{ color: "var(--rb-text-secondary)" }}>
-                Dependency Graph
-              </span>
-            </div>
-            <div style={{ height: "calc(100% - 40px)" }}>
-              <DependencyGraph graph={data.dependencyGraph} />
-            </div>
+        ) : (
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <Commits repoId={id} repoUrl={repo?.repoUrl ?? ""} commits={data.commits} />
+            <FileBars repoId={id} title="Changed most often" note={`Last ${data.hotspots.commitsAnalysed} commits`} unit="commit" files={data.hotspots.mostChanged} empty="There is not enough history to compare." />
           </div>
-        </div>
-
-        {/* RIGHT — 45% */}
-        <div className="space-y-4" style={{ flex: "0 0 calc(45% - 16px)" }}>
-          {/* Issues */}
-          <IssuesPanel issues={data.issues} />
-
-          {/* Commit Q&A */}
-          <CommitQA repoId={repoId} />
-
-          {/* Hotspots */}
-          <HotspotsPanel
-            largestFiles={data.hotspots.largestFiles}
-            highestChurn={data.hotspots.highestChurn}
-          />
-        </div>
-      </div>
+        )}
     </div>
   );
+}
+
+export default function InsightsPage() {
+  return <Suspense fallback={<InsightsSkeleton />}><Insights /></Suspense>;
 }

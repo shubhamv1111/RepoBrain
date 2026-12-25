@@ -5,7 +5,24 @@ services:
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:$PORT --timeout 120
+    healthCheckPath: /health
+    autoDeploy: true
     envVars:
       - key: PYTHON_VERSION
-        value: "3.10"
-    autoDeploy: true
+        value: "3.12.8"
+      - key: SEMANTIC_SEARCH # needs more memory than the free plan's 512 MB
+        value: "false"
+      - key: FORWARDED_ALLOW_IPS # read visitor addresses from Render's proxy, for daily limits
+        value: "*"
+      - key: MONGODB_URI
+        sync: false
+      - key: FREEMODEL_API_KEY
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: BACKEND_JWT_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false

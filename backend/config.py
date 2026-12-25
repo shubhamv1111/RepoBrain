@@ -1,63 +1,53 @@
-"""
-RepoBrain Backend — Configuration
-Environment variables and shared settings.
-"""
+"""Application settings, read from environment variables or backend/.env."""
 
-from pydantic_settings import BaseSettings
 from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    # ── MongoDB ──────────────────────────────────────────────
-    mongodb_uri: str = "mongodb://localhost:27017/repobrain"
-    mongodb_tls_insecure: bool = False  # set true on Windows if SSL verify fails
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # ── ChromaDB ─────────────────────────────────────────────
+    # MongoDB
+    mongodb_uri: str = "mongodb://localhost:27017/repobrain"
+    mongodb_tls_insecure: bool = False  # last resort for broken local certificate stores
+
+    # Search. Semantic search runs a small local model (~300 MB RAM).
+    # Turn it off on tiny servers: keyword search keeps working on its own.
+    semantic_search: bool = True
     chroma_persist_dir: str = "./chroma_store"
 
-    # ── LLM API Keys ────────────────────────────────────────
-    # All chat + embeddings go through OpenRouter (single key).
-    openrouter_api_key: str = ""
-    # openai_api_key: str = ""  # disabled — direct OpenAI not used
-    # groq_api_key: str = ""    # disabled for now
+    # Built-in LLM: used when a visitor has not chosen their own API key.
+    # The key stays on the server and is never returned by any endpoint.
+    freemodel_api_key: str = ""
+    default_llm_base_url: str = "https://freemodel.in/v1"
+    default_model: str = "gpt-6-luna"
+    default_model_fallbacks: str = "deepseek-v4.1-flash-1017,claude-haiku-5.5"
+    default_daily_limit: int = 50  # built-in AI requests per visitor per day
 
-    # ── LLM model slugs (OpenRouter format: provider/model) ─
-    # DEFAULT_LLM + DEFAULT_CHAT_MODEL = main knobs to change default chat model
-    default_llm: str = "openai"  # UI preference: openai | openrouter (both via OpenRouter)
-    default_chat_model: str = ""  # e.g. openai/gpt-4o-mini
-    openai_model: str = "openai/gpt-4o-mini"
-    openrouter_model: str = "google/gemini-2.5-flash-lite"
-    openai_embedding_model: str = "openai/text-embedding-3-small"
-    # groq_model: str = "llama-3.1-8b-instant"  # disabled for now
-    # gemini_model: str = "gemini-3.1-flash-lite"
-
-    # ── GitHub ───────────────────────────────────────────────
+    # GitHub token for higher API rate limits on public repositories (optional)
     github_token: str = ""
 
-    # ── Security ─────────────────────────────────────────────
+    # Fernet key that encrypts users' saved API keys
     encryption_key: str = ""
+    # Shared with the frontend; proves which signed-in user is calling
+    backend_jwt_secret: str = ""
 
-    # ── CORS ─────────────────────────────────────────────────
+    # CORS
     frontend_url: str = "http://localhost:3000"
-    allowed_origins: str = "http://localhost:3000"
+    allowed_origins: str = ""
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    @property
+    def cors_origins(self) -> list[str]:
+        raw = f"{self.frontend_url},{self.allowed_origins}".split(",")
+        return sorted({o.strip().rstrip("/") for o in raw if o.strip()})
 
-    def chat_model_for(self, provider: str, user_provider_choice: str | None = None) -> str:
-        """Resolve model slug for a provider (respects DEFAULT_CHAT_MODEL on server default)."""
-        per_provider = {
-            "openai": self.openai_model,
-            "openrouter": self.openrouter_model,
-        }
-        if (
-            user_provider_choice is None
-            and self.default_chat_model
-            and provider == self.default_llm
-        ):
-            return self.default_chat_model
-        return per_provider.get(provider, self.openai_model)
+    @property
+    def default_models(self) -> list[str]:
+        models = [self.default_model, *self.default_model_fallbacks.split(",")]
+        return list(dict.fromkeys(m.strip() for m in models if m.strip()))
 
 
-@lru_cache()
+@lru_cache
 def get_settings() -> Settings:
     return Settings()
