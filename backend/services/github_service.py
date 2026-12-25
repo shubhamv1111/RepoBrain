@@ -1,9 +1,70 @@
-"""
-RepoBrain — GitHub API Service
-Handles GitHub API interactions using PyGitHub.
-"""
+"""Look up a repository on GitHub before spending time cloning it."""
 
-# TODO: Implement in Phase 2
-# - Fetch repo metadata (stars, forks, language)
-# - Fetch commit history
-# - Validate repo URL
+from __future__ import annotations
+
+import re
+
+import httpx
+
+from config import get_settings
+
+MAX_REPO_MB = 500
+
+_REPO_URL = re.compile(
+    r"^(?:(?:https?://)?(?:www\.)?github\.com/)?([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/?#].*)?$"
+)
+
+
+class RepoUnavailable(ValueError):
+    """The repository cannot be indexed; the message says why."""
+
+
+def parse_repo_url(value: str) -> tuple[str, str]:
+    """Return (owner, name) from a GitHub link or an owner/name pair."""
+    match = _REPO_URL.match(value.strip())
+    if not match or match.group(2) in (".", ".."):
+        raise RepoUnavailable("Enter a GitHub repository link, like https://github.com/owner/repo")
+    return match.group(1), match.group(2)
+
+
+async def fetch_repo_info(owner: str, name: str, user_token: str | None = None) -> dict:
+    """Return owner, name, private, description and stars, or raise RepoUnavailable."""
+    server_token = get_settings().github_token
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+
+        async def lookup(token: str | None) -> httpx.Response:
+            headers = {"Accept": "application/vnd.github+json"}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            return await client.get(f"https://api.github.com/repos/{owner}/{name}", headers=headers)
+
+        try:
+            response = await lookup(user_token or server_token)
+            if response.status_code == 401 and user_token:
+                raise RepoUnavailable("GitHub rejected this access token. Check that it has not expired.")
+            if response.status_code == 401 and server_token:
+                response = await lookup(None)  # the server's own token has expired
+        except httpx.HTTPError:
+            raise RepoUnavailable("Could not reach GitHub. Please try again.") from None
+
+    if response.status_code == 404:
+        raise RepoUnavailable("Repository not found. If it is private, add a GitHub access token.")
+    if response.status_code in (403, 429):
+        raise RepoUnavailable("GitHub's rate limit was reached. Please try again in a few minutes.")
+    if response.status_code != 200:
+        raise RepoUnavailable("GitHub could not return this repository. Please try again.")
+
+    data = response.json()
+    if data["private"] and not user_token:
+        # Our own token can see it, the visitor has not shown that they can.
+        raise RepoUnavailable("Repository not found. If it is private, add a GitHub access token.")
+    if data.get("size", 0) > MAX_REPO_MB * 1024:
+        raise RepoUnavailable(f"This repository is larger than {MAX_REPO_MB} MB, which is too big to index.")
+
+    return {
+        "owner": data["owner"]["login"],
+        "name": data["name"],
+        "private": data["private"],
+        "description": data.get("description") or "",
+        "stars": data.get("stargazers_count", 0),
+    }

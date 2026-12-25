@@ -1,237 +1,114 @@
-"""
-RepoBrain — Code Parser
-Uses tree-sitter to extract functions, classes, and code chunks with line ranges.
+"""Split source files into searchable chunks.
+
+Together the chunks of a file cover every non-blank line, so nothing (imports,
+constants, top-level code) is missing from search.
 """
 
+from __future__ import annotations
+
+import ast
 import re
-from typing import Optional
+from typing import NamedTuple
+
+CHUNK_LINES = 60
+MAX_BLOCK_LINES = 120
+
+_JS_BLOCKS = [
+    (re.compile(r"^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)"), "class"),
+    (re.compile(r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)"), "function"),
+    (re.compile(r"^(?:export\s+)?(?:const|let|var)\s+(\w+)[^=]*=\s*(?:async\s*)?(?:function\b|\(|\w+\s*=>)"), "function"),
+]
 
 
-def _chunk_by_lines(content: str, chunk_size: int = 60) -> list[dict]:
-    """Split content into line-based chunks for files without AST support."""
-    lines = content.split("\n")
-    chunks = []
-    for i in range(0, len(lines), chunk_size):
-        chunk_lines = lines[i : i + chunk_size]
-        chunks.append({
-            "content": "\n".join(chunk_lines),
-            "startLine": i + 1,
-            "endLine": min(i + chunk_size, len(lines)),
-            "type": "chunk",
-            "name": f"lines_{i + 1}_{min(i + chunk_size, len(lines))}",
-        })
-    return chunks
+class Block(NamedTuple):
+    kind: str
+    name: str
+    start: int  # 1-based, inclusive
+    end: int
 
 
-def _extract_python_items(content: str) -> list[dict]:
-    """Extract functions and classes from Python source using regex-based parsing."""
-    items = []
-    lines = content.split("\n")
+def _python_blocks(content: str) -> list[Block]:
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    blocks = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            kind = "class" if isinstance(node, ast.ClassDef) else "function"
+            blocks.append(Block(kind, node.name, start, node.end_lineno or node.lineno))
+    return blocks
 
-    # Track indentation-based blocks
+
+def _js_blocks(lines: list[str]) -> list[Block]:
+    """Find top-level functions and classes by matching braces."""
+    blocks = []
     i = 0
     while i < len(lines):
-        line = lines[i]
-        stripped = line.lstrip()
-
-        # Match class or function definitions
-        class_match = re.match(r"^class\s+(\w+)", stripped)
-        func_match = re.match(r"^(async\s+)?def\s+(\w+)", stripped)
-
-        if class_match or func_match:
-            item_type = "class" if class_match else "function"
-            name = class_match.group(1) if class_match else func_match.group(2)
-            start_line = i + 1
-            indent = len(line) - len(stripped)
-
-            # Find the end of this block
-            j = i + 1
-            while j < len(lines):
-                next_line = lines[j]
-                if next_line.strip() == "":
-                    j += 1
-                    continue
-                next_indent = len(next_line) - len(next_line.lstrip())
-                if next_indent <= indent and next_line.strip():
-                    break
-                j += 1
-
-            end_line = j
-            block_content = "\n".join(lines[i:end_line])
-
-            items.append({
-                "content": block_content,
-                "startLine": start_line,
-                "endLine": end_line,
-                "type": item_type,
-                "name": name,
-            })
-
-            i = j
-        else:
+        found = next(((kind, m.group(1)) for rx, kind in _JS_BLOCKS if (m := rx.match(lines[i]))), None)
+        if not found:
             i += 1
+            continue
+        depth, opened, end = 0, False, i
+        for j in range(i, len(lines)):
+            for ch in lines[j]:
+                if ch in "{(":
+                    depth += 1
+                    opened = opened or ch == "{"
+                elif ch in "})":
+                    depth -= 1
+            end = j
+            if depth <= 0 and (opened or lines[j].rstrip().endswith(";")):
+                break
+        blocks.append(Block(found[0], found[1], i + 1, end + 1))
+        i = end + 1
+    return blocks
 
-    return items
+
+def count_symbols(content: str, language: str) -> int:
+    """Count functions and classes, including Python methods."""
+    if language == "python":
+        try:
+            nodes = ast.walk(ast.parse(content))
+        except (SyntaxError, ValueError, RecursionError):
+            return 0
+        return sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in nodes)
+    if language in ("javascript", "typescript"):
+        return len(_js_blocks(content.split("\n")))
+    return 0
 
 
-def _extract_js_ts_items(content: str) -> list[dict]:
-    """Extract functions and classes from JS/TS source using regex."""
-    items = []
+def parse_file(path: str, content: str, language: str) -> list[dict]:
+    """Return chunks of {path, language, type, name, startLine, endLine, content}."""
     lines = content.split("\n")
+    if language == "python":
+        blocks = _python_blocks(content)
+    elif language in ("javascript", "typescript"):
+        blocks = _js_blocks(lines)
+    else:
+        blocks = []
 
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
+    chunks: list[dict] = []
 
-        # Match various function/class patterns
-        patterns = [
-            (r"^(?:export\s+)?(?:default\s+)?class\s+(\w+)", "class"),
-            (r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+(\w+)", "function"),
-            (r"^(?:export\s+)?const\s+(\w+)\s*=\s*(?:async\s+)?\(", "function"),
-            (r"^(?:export\s+)?const\s+(\w+)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[^=])\s*=>", "function"),
-        ]
-
-        matched = False
-        for pattern, item_type in patterns:
-            m = re.match(pattern, stripped)
-            if m:
-                name = m.group(1)
-                start_line = i + 1
-
-                # Find matching brace end
-                brace_count = 0
-                j = i
-                found_opening = False
-                while j < len(lines):
-                    for ch in lines[j]:
-                        if ch == "{":
-                            brace_count += 1
-                            found_opening = True
-                        elif ch == "}":
-                            brace_count -= 1
-                    if found_opening and brace_count <= 0:
-                        break
-                    j += 1
-
-                end_line = min(j + 1, len(lines))
-                block_content = "\n".join(lines[i:end_line])
-
-                items.append({
-                    "content": block_content,
-                    "startLine": start_line,
-                    "endLine": end_line,
-                    "type": item_type,
-                    "name": name,
+    def add(kind: str, name: str, start: int, end: int, size: int) -> None:
+        for first in range(start, end + 1, size):
+            last = min(first + size - 1, end)
+            text = "\n".join(lines[first - 1 : last])
+            if text.strip():
+                chunks.append({
+                    "path": path, "language": language, "type": kind, "name": name,
+                    "startLine": first, "endLine": last, "content": text,
                 })
 
-                i = end_line
-                matched = True
-                break
-
-        if not matched:
-            i += 1
-
-    return items
-
-
-def parse_file(
-    path: str,
-    content: str,
-    language: str,
-) -> list[dict]:
-    """
-    Parse a file and extract code chunks with metadata.
-
-    Returns list of:
-    { path, language, type, name, startLine, endLine, content }
-    """
-    chunks = []
-
-    # Try language-specific extraction
-    items = []
-    if language == "python":
-        items = _extract_python_items(content)
-    elif language in ("javascript", "typescript"):
-        items = _extract_js_ts_items(content)
-
-    if items:
-        for item in items:
-            chunks.append({
-                "path": path,
-                "language": language,
-                "type": item["type"],
-                "name": item["name"],
-                "startLine": item["startLine"],
-                "endLine": item["endLine"],
-                "content": item["content"],
-            })
-    else:
-        # No AST extraction — chunk by lines
-        line_chunks = _chunk_by_lines(content)
-        for chunk in line_chunks:
-            chunks.append({
-                "path": path,
-                "language": language,
-                "type": chunk["type"],
-                "name": chunk["name"],
-                "startLine": chunk["startLine"],
-                "endLine": chunk["endLine"],
-                "content": chunk["content"],
-            })
-
-    # If file is small enough, also include as whole-file chunk
-    lines = content.split("\n")
-    if len(lines) <= 80 and not items:
-        chunks = [{
-            "path": path,
-            "language": language,
-            "type": "file",
-            "name": path.split("/")[-1],
-            "startLine": 1,
-            "endLine": len(lines),
-            "content": content,
-        }]
-
+    cursor = 1
+    for block in blocks:
+        add("code", "", cursor, block.start - 1, CHUNK_LINES)
+        add(block.kind, block.name, block.start, block.end, MAX_BLOCK_LINES)
+        cursor = block.end + 1
+    add("code", "", cursor, len(lines), CHUNK_LINES)
     return chunks
 
 
-def parse_files(
-    files: list[dict],
-    progress_callback=None,
-) -> list[dict]:
-    """
-    Parse all collected files into chunks.
-
-    Args:
-        files: list of { path, content, extension, language }
-        progress_callback: optional (message, percent) callback
-
-    Returns:
-        list of chunks with metadata
-    """
-    all_chunks = []
-    total = len(files)
-
-    for i, file_info in enumerate(files):
-        chunks = parse_file(
-            path=file_info["path"],
-            content=file_info["content"],
-            language=file_info["language"],
-        )
-        all_chunks.extend(chunks)
-
-        if progress_callback and i % 20 == 0:
-            pct = int((i / max(total, 1)) * 100)
-            progress_callback(
-                f"Parsed {i}/{total} files — {len(all_chunks)} chunks",
-                min(pct, 95),
-            )
-
-    if progress_callback:
-        progress_callback(
-            f"Parsing complete — {len(all_chunks)} chunks from {total} files",
-            100,
-        )
-
-    return all_chunks
+def parse_files(files: list[dict]) -> list[dict]:
+    return [chunk for f in files for chunk in parse_file(f["path"], f["content"], f["language"])]

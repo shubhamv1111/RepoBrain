@@ -1,182 +1,109 @@
-"""
-RepoBrain — Chat Router
-Handles RAG queries, feedback, and session management.
-"""
+"""Ask questions about a repository and manage saved conversations."""
+
+from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
-from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
 
 from database import get_db
-from models.chat import QueryRequest, QueryResponse, FeedbackRequest
-from services.rag.chain import query_repo
+from models.requests import FeedbackRequest, QueryRequest
+from routers.common import get_repo, object_id, require_ready, sse
+from security import Identity, get_identity
+from services.answers import build_prompt, clean_citations
+from services.llm.client import LLMError, resolve_llm, stream_text
 
-router = APIRouter()
-
-
-@router.post("/repos/{repo_id}/query", response_model=QueryResponse)
-async def handle_query(repo_id: str, body: QueryRequest):
-    """Query the repository using RAG."""
-    db = get_db()
-
-    # Get repo
-    try:
-        repo = await db.repos.find_one({"_id": ObjectId(repo_id)})
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid repo ID")
-
-    if not repo:
-        raise HTTPException(status_code=404, detail="Repository not found")
-
-    if repo.get("status") != "ready":
-        raise HTTPException(status_code=400, detail="Repository not ready for queries")
-
-    collection_name = repo.get("chromaCollectionId", f"repo_{repo_id}")
-
-    # Run RAG query
-    result = await query_repo(
-        collection_name=collection_name,
-        repo_name=repo.get("name", ""),
-        question=body.query,
-        top_k=body.topK,
-        model=body.model,
-    )
-
-    query_id = str(uuid.uuid4())
-
-    # Handle session
-    if body.sessionId:
-        session_id = body.sessionId
-        # Add messages to existing session
-        await db.sessions.update_one(
-            {"_id": ObjectId(session_id)},
-            {
-                "$push": {
-                    "messages": {
-                        "$each": [
-                            {
-                                "id": str(uuid.uuid4()),
-                                "role": "user",
-                                "content": body.query,
-                                "citations": [],
-                                "sources": [],
-                                "feedback": None,
-                                "createdAt": datetime.now(timezone.utc),
-                            },
-                            {
-                                "id": query_id,
-                                "role": "assistant",
-                                "content": result["answer"],
-                                "citations": result["citations"],
-                                "sources": result["sources"],
-                                "feedback": None,
-                                "createdAt": datetime.now(timezone.utc),
-                            },
-                        ]
-                    }
-                },
-                "$set": {"updatedAt": datetime.now(timezone.utc)},
-            },
-        )
-    else:
-        # Create new session
-        session_doc = {
-            "repoId": repo_id,
-            "userId": None,
-            "title": body.query[:50] + ("..." if len(body.query) > 50 else ""),
-            "messages": [
-                {
-                    "id": str(uuid.uuid4()),
-                    "role": "user",
-                    "content": body.query,
-                    "citations": [],
-                    "sources": [],
-                    "feedback": None,
-                    "createdAt": datetime.now(timezone.utc),
-                },
-                {
-                    "id": query_id,
-                    "role": "assistant",
-                    "content": result["answer"],
-                    "citations": result["citations"],
-                    "sources": result["sources"],
-                    "feedback": None,
-                    "createdAt": datetime.now(timezone.utc),
-                },
-            ],
-            "createdAt": datetime.now(timezone.utc),
-            "updatedAt": datetime.now(timezone.utc),
-        }
-        insert_result = await db.sessions.insert_one(session_doc)
-        session_id = str(insert_result.inserted_id)
-
-    return QueryResponse(
-        answer=result["answer"],
-        citations=result.get("citations", []),
-        sources=result.get("sources", []),
-        queryId=query_id,
-        sessionId=session_id,
-    )
+router = APIRouter(tags=["chat"])
 
 
-@router.post("/feedback")
-async def submit_feedback(body: FeedbackRequest):
-    """Submit feedback on a query response."""
-    db = get_db()
+async def _get_session(session_id: str, identity: Identity) -> dict:
+    session = await get_db().sessions.find_one({"_id": object_id(session_id), "ownerKey": identity.key})
+    if not session:
+        raise HTTPException(404, "Conversation not found")
+    return session
 
-    feedback_value = "up" if body.liked else "down"
 
-    await db.sessions.update_one(
-        {"_id": ObjectId(body.sessionId), "messages.id": body.queryId},
-        {"$set": {"messages.$.feedback": feedback_value}},
-    )
+@router.post("/repos/{repo_id}/query")
+async def ask(repo_id: str, body: QueryRequest, identity: Identity = Depends(get_identity)):
+    """Stream an answer: one `sources` event, many `token` events, then `done` or `error`."""
+    question = body.query.strip()
+    if not question:
+        raise HTTPException(422, "Type a question first")
+    repo = await get_repo(repo_id, identity, {
+        "owner": 1, "name": 1, "description": 1, "summary": 1, "languages": 1, "metrics": 1,
+        "status": 1, "schema": 1, "version": 1, "recentCommits": 1,
+    })
+    require_ready(repo)
+    session = await _get_session(body.sessionId, identity) if body.sessionId else None
+    if session and session["repoId"] != repo_id:
+        raise HTTPException(404, "Conversation not found")
+    llm = await resolve_llm(identity, body.llm)
+    messages, sources = await build_prompt(repo, question, session["messages"] if session else [])
 
-    return {"status": "ok"}
+    async def events():
+        yield {"type": "sources", "sources": sources}
+        parts: list[str] = []
+        try:
+            async for text in stream_text(llm, messages):
+                parts.append(text)
+                yield {"type": "token", "text": text}
+        except LLMError as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
+        answer = await clean_citations(repo_id, "".join(parts).strip())
+
+        now = datetime.now(timezone.utc)
+        message_id = str(uuid.uuid4())
+        exchange = [
+            {"id": str(uuid.uuid4()), "role": "user", "content": question, "createdAt": now},
+            {"id": message_id, "role": "assistant", "content": answer, "sources": sources, "feedback": None, "createdAt": now},
+        ]
+        sessions = get_db().sessions
+        if session:
+            session_id = session["_id"]
+            await sessions.update_one(
+                {"_id": session_id}, {"$push": {"messages": {"$each": exchange}}, "$set": {"updatedAt": now}}
+            )
+        else:
+            title = question if len(question) <= 60 else question[:57].rstrip() + "..."
+            result = await sessions.insert_one({
+                "repoId": repo_id, "ownerKey": identity.key, "title": title,
+                "messages": exchange, "createdAt": now, "updatedAt": now,
+            })
+            session_id = result.inserted_id
+        yield {"type": "done", "answer": answer, "messageId": message_id, "sessionId": str(session_id)}
+
+    return sse(events())
 
 
 @router.get("/repos/{repo_id}/sessions")
-async def get_sessions(repo_id: str):
-    """List chat sessions for a repo."""
-    db = get_db()
-
-    cursor = db.sessions.find(
-        {"repoId": repo_id},
-        {"messages": {"$slice": -1}, "title": 1, "createdAt": 1, "updatedAt": 1},
-    ).sort("updatedAt", -1).limit(20)
-
-    sessions = []
-    async for doc in cursor:
-        sessions.append({
-            "id": str(doc["_id"]),
-            "title": doc.get("title", "Untitled"),
-            "createdAt": doc.get("createdAt", "").isoformat() if doc.get("createdAt") else "",
-            "updatedAt": doc.get("updatedAt", "").isoformat() if doc.get("updatedAt") else "",
-            "messageCount": len(doc.get("messages", [])),
-        })
-
-    return {"sessions": sessions}
+async def list_sessions(repo_id: str, identity: Identity = Depends(get_identity)):
+    cursor = (
+        get_db()
+        .sessions.find({"repoId": repo_id, "ownerKey": identity.key}, {"title": 1, "updatedAt": 1})
+        .sort("updatedAt", -1)
+        .limit(50)
+    )
+    return {"sessions": [{"id": str(d["_id"]), "title": d["title"], "updatedAt": d["updatedAt"]} async for d in cursor]}
 
 
 @router.get("/sessions/{session_id}")
-async def get_session(session_id: str):
-    """Get a specific chat session with all messages."""
-    db = get_db()
+async def read_session(session_id: str, identity: Identity = Depends(get_identity)):
+    session = await _get_session(session_id, identity)
+    return {"id": session_id, "repoId": session["repoId"], "title": session["title"], "messages": session["messages"]}
 
-    try:
-        session = await db.sessions.find_one({"_id": ObjectId(session_id)})
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid session ID")
 
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+@router.delete("/sessions/{session_id}", status_code=204)
+async def delete_session(session_id: str, identity: Identity = Depends(get_identity)):
+    await get_db().sessions.delete_one({"_id": object_id(session_id), "ownerKey": identity.key})
 
-    return {
-        "id": str(session["_id"]),
-        "repoId": session.get("repoId", ""),
-        "title": session.get("title", ""),
-        "messages": session.get("messages", []),
-        "createdAt": session.get("createdAt", "").isoformat() if session.get("createdAt") else "",
-        "updatedAt": session.get("updatedAt", "").isoformat() if session.get("updatedAt") else "",
-    }
+
+@router.post("/feedback", status_code=204)
+async def feedback(body: FeedbackRequest, identity: Identity = Depends(get_identity)):
+    result = await get_db().sessions.update_one(
+        {"_id": object_id(body.sessionId), "ownerKey": identity.key, "messages.id": body.messageId},
+        {"$set": {"messages.$.feedback": "up" if body.liked else "down"}},
+    )
+    if not result.matched_count:
+        raise HTTPException(404, "Message not found")
