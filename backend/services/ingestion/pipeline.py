@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 
 from database import get_db
-from services.analysis.architecture import describe_repo, folder_diagram
+from services.analysis.architecture import describe_repo, folder_diagram, reading_path
 from services.analysis.dependency import build_dependency_graph, find_imports
 from services.analysis.hotspots import analyze_hotspots
 from services.analysis.issues import detect_issues
@@ -27,7 +27,7 @@ from services.search.retriever import load_files
 
 log = logging.getLogger("repobrain.pipeline")
 
-SCHEMA = 2  # repositories indexed by an older layout ask to be re-indexed
+SCHEMA = 3  # repositories indexed by an older layout ask to be re-indexed
 
 _slots = asyncio.Semaphore(2)
 _tasks: set[asyncio.Task] = set()
@@ -119,6 +119,7 @@ async def _index(repo_id: str, owner: str, name: str, token: str | None, llm: Re
                 },
                 languages=_language_stats(files),
                 insights=insights,
+                readingPath=reading_path(files, imports),
                 recentCommits=commits,
                 summary=None,
                 mermaidDiagram=diagram,
@@ -148,8 +149,10 @@ async def _describe(repo_id: str, repo: dict, llm: ResolvedLLM, files=None, impo
         if files is None:
             files = await load_files(repo_id)
             imports = await asyncio.to_thread(find_imports, files)
-        summary, diagram = await describe_repo(llm, repo["name"], repo.get("description", ""), files, imports)
+        summary, steps, diagram = await describe_repo(llm, repo["name"], repo.get("description", ""), files, imports)
         fields = {"summary": summary, "aiStatus": "ready", "aiError": None}
+        if len(steps) >= 3:
+            fields["readingPath"] = steps
         if diagram:
             fields |= {"mermaidDiagram": diagram, "diagramSource": "ai"}
     except LLMError as exc:

@@ -7,17 +7,17 @@ const SECTIONS = [
   { title: "Adding a repository", items: [
     ["Public repositories", "Paste a GitHub link. RepoBrain downloads the code, reads every source file and opens the repository in a few seconds. The written summary follows shortly after."],
     ["Private repositories", "Sign in and add a GitHub access token with read access. The token is used for that one download and is not stored. Only your account can open the repository."],
-    ["Keeping it current", "RepoBrain works on a copy of the code. Use Re-index on the repository page to fetch the latest version."],
+    ["Keeping it current", "RepoBrain works on a copy of the code. Use Update at the top of a repository to fetch the latest version."],
   ]},
   { title: "Asking questions", items: [
     ["How answers are made", "Your question is matched against the code in two ways: by words, including file and function names, and by meaning. The best matches go to the AI model together with the question."],
     ["Checking an answer", "File names inside an answer are links. Select one to see the exact lines next to the conversation. AI can be wrong, so check what matters."],
-    ["Follow-ups and history", "You can ask about commits and refer to earlier questions. Conversations are saved and visible only to you."],
+    ["Follow-ups and history", "You can ask about commits and refer to earlier questions. Conversations are visible only to you. What you add before signing in moves to your account when you do."],
   ]},
   { title: "Reading insights", items: [
-    ["Dependencies", "Shows which files import each other, in Python, JavaScript and TypeScript. Files on the left use the files on the right."],
+    ["Connections", "Choose a file to see what uses it, on the left, and what it uses, on the right. Works for Python, JavaScript and TypeScript."],
     ["Possible issues", "Pattern checks for things like hardcoded secrets, unsafe code and very long functions. They point to places worth a look and are not a security audit."],
-    ["Files to watch", "Files that change in many commits and unusually large files are often where bugs and complexity collect."],
+    ["Activity", "Shows recent commits and the files they change most. Those files are often where bugs collect."],
   ]},
   { title: "Using your own AI account", items: [
     ["Why", "The built-in AI is shared and has a daily limit. With your own OpenAI, Claude or Gemini key you use your own quota and choose any model. Gemini has a free tier."],

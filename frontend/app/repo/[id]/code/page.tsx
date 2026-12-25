@@ -1,42 +1,71 @@
 "use client";
 
-import { PanelLeft } from "lucide-react";
+import { PanelLeft, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import CodeView from "@/components/CodeView";
 import FileTree from "@/components/repo/FileTree";
-import { Button, IconButton } from "@/components/ui";
-import { useRepo } from "@/lib/queries";
-import { cn, codeHref } from "@/lib/utils";
+import { IconButton } from "@/components/ui";
+import { useInsights, useRepo } from "@/lib/queries";
+import type { RepoOverview } from "@/lib/types";
+import { askHref, cn, codeHref, fileName, plural } from "@/lib/utils";
+
+function ReadFirst({ repo, path }: { repo: RepoOverview; path: string }) {
+  if (!repo.readingPath.length) return null;
+  return (
+    <div className="border-b border-line px-1.5 pt-3 pb-2.5">
+      <h2 className="mb-1.5 px-2 text-xs font-medium text-dim">Read these first</h2>
+      <ol>
+        {repo.readingPath.map((step, i) => (
+          <li key={step.path}>
+            <Link href={codeHref(repo.id, { path: step.path })} title={`${step.path}: ${step.why}`} aria-current={step.path === path ? "true" : undefined} className={cn("flex h-7 items-center gap-2.5 rounded px-2 text-[13px]", step.path === path ? "bg-raised text-fg" : "text-soft hover:bg-raised/60 hover:text-fg")}>
+              <span className="w-2 text-xs text-brand tabular-nums">{i + 1}</span><span className="truncate">{fileName(step.path)}</span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** What the open file is for and how it connects to the rest. */
+function FileContext({ repo, path }: { repo: RepoOverview; path: string }) {
+  const { data } = useInsights(repo.id);
+  const why = repo.readingPath.find((s) => s.path === path)?.why;
+  const node = data?.dependencyGraph.nodes.find((n) => n.id === path);
+  return (
+    <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-1.5 text-sm text-soft">
+      {why && <span className="min-w-0 truncate">{why}</span>}
+      {node && <Link href={`/repo/${repo.id}/insights?view=connections&file=${encodeURIComponent(path)}`} className="text-dim underline-offset-4 hover:text-fg hover:underline">Used by {plural(node.usedBy, "file")}, uses {node.uses}</Link>}
+      <Link href={askHref(repo.id, `Explain what ${path} does and what uses it.`)} className="ml-auto flex h-8 items-center gap-2 rounded-md px-2.5 font-medium text-brand hover:bg-raised"><Sparkles className="size-3.5" /> Explain this file</Link>
+    </div>
+  );
+}
 
 function Browser() {
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
   const router = useRouter();
   const { data: repo } = useRepo(id);
-  const [browsing, setBrowsing] = useState(false); // phones show the list or the file
+  const [browsing, setBrowsing] = useState<string | null>(null); // phones show the list or the file
 
   if (!repo) return null;
-  const readme = repo.files.find((f) => /^readme/i.test(f.path)) ?? repo.files[0];
-  const path = params.get("path") ?? readme.path;
+  const path = params.get("path") ?? repo.readingPath[0]?.path ?? repo.files[0].path;
+  const listOpen = browsing === path; // choosing a file closes the list
   const [start, end] = (params.get("lines") ?? "").split("-").map((n) => Number(n) || undefined);
-
-  const open = (next: string) => {
-    setBrowsing(false);
-    router.push(codeHref(id, { path: next }), { scroll: false });
-  };
   return (
     <div className="flex h-full">
-      <div className={cn("w-full shrink-0 border-r border-line md:block md:w-64", !browsing && "hidden")}>
-        <FileTree files={repo.files} selected={path} onSelect={open} />
+      <div className={cn("w-full shrink-0 flex-col border-r border-line md:flex md:w-64", listOpen ? "flex" : "hidden")}>
+        <ReadFirst repo={repo} path={path} />
+        <div className="min-h-0 flex-1"><FileTree files={repo.files} selected={path} onSelect={(next) => (next === path ? setBrowsing(null) : router.push(codeHref(id, { path: next }), { scroll: false }))} /></div>
       </div>
-      <div className={cn("min-w-0 flex-1 md:block", browsing && "hidden")}>
-        <CodeView repoId={id} path={path} start={start} end={end} actions={
-          <>
-            <Button variant="ghost" className="hidden h-8 px-2.5 sm:inline-flex" onClick={() => router.push(`/repo/${id}/chat?q=${encodeURIComponent(`Explain what ${path} does and what uses it.`)}`)}>Explain</Button>
-            <IconButton label="Show files" className="md:hidden" onClick={() => setBrowsing(true)}><PanelLeft className="size-4" /></IconButton>
-          </>
-        } />
+      <div className={cn("min-w-0 flex-1 flex-col md:flex", listOpen ? "hidden" : "flex")}>
+        <div className="min-h-0 flex-1">
+          <CodeView repoId={id} path={path} start={start} end={end}
+            actions={<IconButton label="Show files" className="md:hidden" onClick={() => setBrowsing(path)}><PanelLeft className="size-4" /></IconButton>}
+            context={<FileContext repo={repo} path={path} />} />
+        </div>
       </div>
     </div>
   );

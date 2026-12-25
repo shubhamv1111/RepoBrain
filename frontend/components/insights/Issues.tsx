@@ -30,7 +30,7 @@ export default function Issues({ repoId, issues: { counts, items } }: { repoId: 
     </div>
   );
   return (
-    <Panel title="Possible issues" aside={items.length > 0 && filters}>
+    <Panel title="What the checks found" aside={items.length > 0 && filters}>
       {!items.length && <p className="p-5 text-sm text-soft">The automatic checks found nothing to flag.</p>}
       <div className="divide-y divide-line">
         {[...groups].map(([rule, found]) => (

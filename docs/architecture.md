@@ -1,5 +1,7 @@
 # How RepoBrain works
 
+What the screens are for and how they connect is in [product-flow.md](product-flow.md). This page is about the machinery.
+
 ```mermaid
 flowchart LR
     B["Browser"] --> N["Next.js frontend"]
@@ -17,9 +19,9 @@ flowchart LR
 
 1. **Check** the repository on GitHub: does it exist, is it private, is it too big?
 2. **Clone** the last 50 commits and read the text files. Dependencies, build output, lock files, binaries and symlinks are skipped.
-3. **Analyse** imports, issues, hotspots and languages. This is plain code, without AI.
+3. **Analyse** imports, issues, hotspots, languages and likely starting files. This is plain code, without AI.
 4. **Save** the files to MongoDB. The repository is now ready, usually within 10 seconds.
-5. **Then, without blocking anyone:** one AI request writes the summary and diagram, and the semantic index is built.
+5. **Then, without blocking anyone:** one AI request writes the summary, picks the files to read first and draws the diagram, and the semantic index is built.
 
 The browser follows the status through `GET /api/repos/{id}/progress`, an event stream that always starts with the current state, so it can reconnect at any time.
 
@@ -29,12 +31,12 @@ MongoDB holds the source of truth. The keyword index lives in memory and the vec
 
 This is retrieval-augmented generation (RAG): find the relevant code first, then let the model answer from it.
 
-1. **Search two ways.** Keyword search (BM25) finds exact names and splits `getUserName` into its words. Semantic search (all-MiniLM-L6-v2, run locally) finds code with a similar meaning. The two rankings are merged with reciprocal rank fusion.
+1. **Search two ways.** Keyword search (BM25) finds exact names and splits `getUserName` into its words. Semantic search (all-MiniLM-L6-v2, run locally) finds code with a similar meaning. The two rankings are merged with reciprocal rank fusion. Tests, examples and docs count less, unless the question is about them.
 2. **Build the prompt** (`services/answers.py`): repository facts, the start of the README, the best chunks with line numbers, recent commits if the question is about changes, and the last few messages.
 3. **Stream the answer** as server-sent events: `sources`, many `token`, then `done` or `error`.
 4. **Check citations.** The model cites as `[[path:12-30]]`. Citations of files that do not exist become plain text; the rest become links.
 
-Files are split at functions and classes where possible, and the chunks of a file together cover all of it. If semantic search is off or not built yet, keyword search works alone.
+Files are split at functions and classes, and long classes at their methods, and the chunks of a file together cover all of it. If semantic search is off or not built yet, keyword search works alone.
 
 ## Choosing the AI model
 
@@ -48,9 +50,9 @@ To add a provider, add an entry to `services/llm/providers.py`.
 
 ## Who is calling
 
-Sign-in happens in Next.js (Auth.js). `/api/token` turns the session into a one-hour token signed with `BACKEND_JWT_SECRET`, and the backend verifies it. Visitors without an account get a random id, so their conversations are not mixed with anyone else's.
+Sign-in happens in Next.js (Auth.js). `/api/token` turns the session into a one-hour token signed with `BACKEND_JWT_SECRET`, and the backend verifies it. Visitors without an account get a random id, so their library and conversations are not mixed with anyone else's. When they sign in, `POST /api/library/claim` moves both to the account.
 
-Private repositories and conversations are visible only to their owner; anyone else gets "not found". GitHub tokens for private repositories are used for one clone and never stored.
+A public repository is indexed once and shared; `savedBy` on it lists whose library it is in. Private repositories and conversations are visible only to their owner; anyone else gets "not found". GitHub tokens for private repositories are used for one clone and never stored.
 
 ## Data in MongoDB
 

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 import httpx
 
 from config import get_settings
+
+log = logging.getLogger("repobrain.github")
 
 MAX_REPO_MB = 500
 
@@ -27,9 +30,14 @@ def parse_repo_url(value: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
+_rejected_tokens: set[str] = set()  # expired server tokens, so each costs only one failed request
+
+
 async def fetch_repo_info(owner: str, name: str, user_token: str | None = None) -> dict:
     """Return owner, name, private, description and stars, or raise RepoUnavailable."""
     server_token = get_settings().github_token
+    if server_token in _rejected_tokens:
+        server_token = ""
     async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
 
         async def lookup(token: str | None) -> httpx.Response:
@@ -43,7 +51,9 @@ async def fetch_repo_info(owner: str, name: str, user_token: str | None = None) 
             if response.status_code == 401 and user_token:
                 raise RepoUnavailable("GitHub rejected this access token. Check that it has not expired.")
             if response.status_code == 401 and server_token:
-                response = await lookup(None)  # the server's own token has expired
+                log.warning("GITHUB_TOKEN was rejected by GitHub. Replace it to get the higher rate limit.")
+                _rejected_tokens.add(server_token)
+                response = await lookup(None)
         except httpx.HTTPError:
             raise RepoUnavailable("Could not reach GitHub. Please try again.") from None
 

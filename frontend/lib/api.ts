@@ -1,3 +1,4 @@
+import { setServerDown } from "./connection";
 import { getGuestLLM } from "./guest-llm";
 import type {
   ChatEvent, CustomProviderId, FileContent, Insights, LLMChoice, LLMSettings, Me, Message, ProviderId,
@@ -24,6 +25,10 @@ export async function getMe(): Promise<Me> {
   }
   mePromise = fetch("/api/token", { cache: "no-store" })
     .then((r) => (r.ok ? (r.json() as Promise<Me>) : Promise.reject(new Error())))
+    .then(async (me) => {
+      if (me.token) await claimGuestWork(me.token);
+      return me;
+    })
     .catch(() => {
       mePromise = null; // try again on the next call
       return { user: null, token: null, expiresAt: 0 };
@@ -31,13 +36,23 @@ export async function getMe(): Promise<Me> {
   return mePromise;
 }
 
+const GUEST = "repobrain.guest";
+
+/** Move what this browser added before signing in to the account. Failing is fine: it runs again later. */
+async function claimGuestWork(token: string) {
+  const guest = localStorage.getItem(GUEST);
+  if (!guest) return;
+  const claimed = await fetch(`${BASE}/library/claim`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "X-Guest-Id": guest } }).catch(() => null);
+  if (claimed?.ok) localStorage.removeItem(GUEST);
+}
+
 function guestId(): string {
-  let id = localStorage.getItem("repobrain.guest");
+  let id = localStorage.getItem(GUEST);
   if (!id) {
     // randomUUID only exists on https and localhost
     const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
     id = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
-    localStorage.setItem("repobrain.guest", id);
+    localStorage.setItem(GUEST, id);
   }
   return id;
 }
@@ -67,8 +82,10 @@ async function send(path: string, { method = "GET", body, signal }: Options = {}
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new ApiError("Could not reach the RepoBrain server. Check that it is running.", 0);
+    setServerDown(true);
+    throw new ApiError("The server did not answer. Please try again in a moment.", 0);
   }
+  setServerDown(false);
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const detail = typeof data?.detail === "string" ? data.detail : "The request could not be completed.";
@@ -105,6 +122,7 @@ export const api = {
     request<{ repoId: string; alreadyIndexed: boolean }>("/repos", {
       method: "POST", body: { repoUrl, githubToken: githubToken || undefined, llm: await currentLLM() },
     }),
+  removeRepo: (repoId: string) => request<void>(`/repos/${id(repoId)}`, { method: "DELETE" }),
   reindex: async (repoId: string, githubToken?: string) =>
     request(`/repos/${id(repoId)}/reindex`, {
       method: "POST", body: { githubToken: githubToken || undefined, llm: await currentLLM() },

@@ -25,6 +25,10 @@ export function codeHref(repoId: string, ref: CodeRef): string {
   return `/repo/${repoId}/code?${params}`;
 }
 
+export const askHref = (repoId: string, question: string) => `/repo/${repoId}/chat?q=${encodeURIComponent(question)}`;
+
+export const plural = (n: number, word: string) => `${n.toLocaleString("en")} ${n === 1 ? word : `${word}s`}`;
+
 const LANGUAGE_NAMES: Record<string, string> = {
   javascript: "JavaScript", typescript: "TypeScript", cpp: "C++", csharp: "C#", php: "PHP", html: "HTML", css: "CSS",
   scss: "SCSS", sql: "SQL", graphql: "GraphQL", bash: "Shell",

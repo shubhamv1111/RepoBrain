@@ -1,15 +1,14 @@
 "use client";
 
-import { ExternalLink, Lock, RefreshCw, Star } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { Skeleton } from "@/components/ui";
 import { useRepo } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import ReindexButton from "./ReindexButton";
 
-const TABS = [["Overview", ""], ["Chat", "/chat"], ["Code", "/code"], ["Insights", "/insights"]] as const;
+const TABS = [["Overview", ""], ["Code", "/code"], ["Chat", "/chat"], ["Insights", "/insights"]] as const;
 
 export default function RepoHeader({ repoId }: { repoId: string }) {
   const pathname = usePathname();
@@ -30,28 +29,11 @@ export default function RepoHeader({ repoId }: { repoId: string }) {
   }, [name, tab]);
 
   if (isError) return null;
+  const action = "h-8 px-2.5 text-soft";
   return (
-    <header className="shrink-0 border-b border-line px-4 pt-3.5 md:px-6">
-      <div className="flex h-8 items-center gap-3">
-        {repo ? (
-          <h1 className="flex min-w-0 items-center gap-2 text-[17px] font-semibold">
-            <span className="truncate"><span className="font-normal text-soft">{repo.owner}/</span>{repo.name}</span>
-            {!repo.isPublic && <Lock className="size-3.5 shrink-0 text-dim" aria-label="Private" />}
-          </h1>
-        ) : <Skeleton className="h-5 w-48" />}
-        {!!repo?.stars && <span className="hidden items-center gap-1 text-xs text-dim sm:flex"><Star className="size-3.5" /> {repo.stars.toLocaleString("en")}</span>}
-        <div className="ml-auto flex items-center gap-1">
-          {repo?.status === "ready" && !repo.needsReindex && (
-            <ReindexButton repo={repo} variant="ghost" className="h-8 px-2.5"><RefreshCw className="size-3.5" /><span className="hidden sm:inline">Re-index</span></ReindexButton>
-          )}
-          {repo && (
-            <a href={repo.repoUrl} target="_blank" rel="noreferrer" className="flex h-8 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-soft hover:bg-raised hover:text-fg">
-              <ExternalLink className="size-3.5" /><span className="hidden sm:inline">GitHub</span>
-            </a>
-          )}
-        </div>
-      </div>
-      <nav aria-label="Repository" className="mt-2 -mb-px flex gap-5 overflow-x-auto">
+    <div className="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-4 md:px-6">
+      <h1 className="sr-only">{name ? `${name}: ${tab}` : tab}</h1>
+      <nav aria-label="Repository" className="-mb-px flex min-w-0 flex-1 gap-5 overflow-x-auto [scrollbar-width:none]">
         {TABS.map(([label, path]) => (
           <Link
             key={label}
@@ -63,6 +45,14 @@ export default function RepoHeader({ repoId }: { repoId: string }) {
           </Link>
         ))}
       </nav>
-    </header>
+      {repo?.status === "ready" && !repo.needsReindex && (
+        <ReindexButton repo={repo} variant="ghost" className={action} title="Fetch the latest code"><RefreshCw className="size-3.5" /><span className="hidden sm:inline">Update</span></ReindexButton>
+      )}
+      {repo && (
+        <a href={repo.repoUrl} target="_blank" rel="noreferrer" title="Open on GitHub" className="flex h-8 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-soft hover:bg-raised hover:text-fg">
+          <ExternalLink className="size-3.5" /><span className="hidden sm:inline">GitHub</span>
+        </a>
+      )}
+    </div>
   );
 }

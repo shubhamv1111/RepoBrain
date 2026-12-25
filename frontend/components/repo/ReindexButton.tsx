@@ -28,7 +28,7 @@ export default function ReindexButton({ repo, children, ...button }: { repo: Rep
   return (
     <>
       <Button {...button} busy={reindex.isPending} onClick={() => (repo.isPublic ? reindex.mutate() : setOpen(true))}>{children}</Button>
-      <Dialog open={open} onClose={() => { setOpen(false); reindex.reset(); }} title="Re-index repository">
+      <Dialog open={open} onClose={() => { setOpen(false); reindex.reset(); }} title="Update repository">
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); reindex.mutate(); }}>
           {!repo.isPublic && (
             <div>
@@ -39,7 +39,7 @@ export default function ReindexButton({ repo, children, ...button }: { repo: Rep
           )}
           {reindex.isError && <Notice>{reindex.error.message}</Notice>}
           <Button type="submit" variant="primary" className="w-full" busy={reindex.isPending} disabled={!repo.isPublic && !token.trim()}>
-            {repo.isPublic ? "Try again" : "Re-index"}
+            {repo.isPublic ? "Try again" : "Update"}
           </Button>
         </form>
       </Dialog>

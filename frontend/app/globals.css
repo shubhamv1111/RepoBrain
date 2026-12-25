@@ -71,10 +71,3 @@
 .hljs-type, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-params, .hljs-property { color: #b9c3d4; }
 .hljs-meta, .hljs-deletion { color: #c78ab0; }
 
-/* React Flow */
-.react-flow__controls-button {
-  background: var(--color-raised) !important;
-  border-color: var(--color-line) !important;
-  fill: var(--color-soft) !important;
-}
-.react-flow__controls-button:hover { background: var(--color-line) !important; }

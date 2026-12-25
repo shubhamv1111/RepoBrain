@@ -76,6 +76,8 @@ def has_index(repo_id: str, version: str) -> bool:
 
 
 def delete_index(repo_id: str) -> None:
+    if not get_settings().semantic_search:
+        return
     client = _client()
     for collection in client.list_collections():
         if collection.name.startswith(f"repo_{repo_id}_"):

@@ -1,25 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Button, inputClass, Panel } from "@/components/ui";
+import AskBox from "@/components/repo/AskBox";
+import { Button, Panel } from "@/components/ui";
 import type { Commit } from "@/lib/types";
-import { cn, timeAgo } from "@/lib/utils";
+import { timeAgo } from "@/lib/utils";
 
 export default function Commits({ repoId, repoUrl, commits }: { repoId: string; repoUrl: string; commits: Commit[] }) {
-  const router = useRouter();
-  const [question, setQuestion] = useState("");
   const [all, setAll] = useState(false);
-  const ask = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (question.trim()) router.push(`/repo/${repoId}/chat?q=${encodeURIComponent(`From the recent commits: ${question.trim()}`)}`);
-  };
   return (
     <Panel title="Recent commits">
-      <form onSubmit={ask} className="flex gap-2 border-b border-line p-4">
-        <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask about recent changes, like “what was fixed lately?”" aria-label="Question about recent commits" className={cn(inputClass, "h-9")} />
-        <Button type="submit" disabled={!question.trim()}>Ask</Button>
-      </form>
+      <div className="border-b border-line p-4"><AskBox repoId={repoId} prefix="From the recent commits: " placeholder="What was fixed lately?" /></div>
       <ul className="divide-y divide-line">
         {commits.slice(0, all ? undefined : 8).map((c) => (
           <li key={c.hash} className="flex items-baseline gap-4 px-5 py-3 text-sm">

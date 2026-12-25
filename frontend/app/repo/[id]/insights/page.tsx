@@ -1,40 +1,62 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { useParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import Commits from "@/components/insights/Commits";
+import Connections from "@/components/insights/Connections";
 import FileBars from "@/components/insights/FileBars";
 import Issues from "@/components/insights/Issues";
-import { Button, Message, Panel, Skeleton } from "@/components/ui";
+import { Button, Message, Skeleton } from "@/components/ui";
 import { useInsights, useRepo } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 
-const DependencyGraph = dynamic(() => import("@/components/insights/DependencyGraph"), { ssr: false, loading: () => <Skeleton className="m-5 h-[480px]" /> });
+const VIEWS = {
+  connections: ["Connections", "Which files depend on each other. Files used by many others deserve the most care when you change them."],
+  issues: ["Possible issues", "Found by automatic checks. They point to places worth a look and are not a security audit."],
+  activity: ["Activity", "What has been worked on lately. Code that changes often is where bugs tend to appear."],
+} as const;
+type View = keyof typeof VIEWS;
 
-export default function InsightsPage() {
+function Insights() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const params = useSearchParams();
   const { data: repo } = useRepo(id);
   const { data, error, refetch } = useInsights(id);
+  const asked = params.get("view");
+  const view: View = asked && asked in VIEWS ? (asked as View) : "connections";
+  const href = (v: View, file?: string) => `/repo/${id}/insights?view=${v}${file ? `&file=${encodeURIComponent(file)}` : ""}`;
 
   if (error) return <Message title="Insights could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
-  if (!data) return <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-6"><Skeleton className="h-[520px]" /><Skeleton className="h-48" /></div>;
-
-  const { dependencyGraph: graph, hotspots } = data;
-  const mapped = graph.nodes.filter((n) => n.position).length;
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-6">
-      <Panel
-        title="How files depend on each other"
-        aside={mapped > 0 && <span className="text-xs text-dim">{graph.totalConnected > mapped && `The ${mapped} most connected of ${graph.totalConnected} files. `}Select a file to see what it uses and what uses it.</span>}
-        className="overflow-hidden"
-      >
-        {graph.nodes.length ? <DependencyGraph repoId={id} graph={graph} /> : <p className="p-5 text-sm text-soft">No imports between files were found. The graph supports Python, JavaScript and TypeScript.</p>}
-      </Panel>
-      <Issues repoId={id} issues={data.issues} />
-      <div className="grid items-start gap-6 lg:grid-cols-2">
-        <FileBars repoId={id} title="Changed most often" note={`Last ${hotspots.commitsAnalysed} commits`} unit="commit" files={hotspots.mostChanged} empty="There is not enough history to compare." />
-        <FileBars repoId={id} title="Largest files" note="Source code only" unit="line" files={hotspots.largestFiles} empty="No source files were found." />
-      </div>
-      <Commits repoId={id} repoUrl={repo?.repoUrl ?? ""} commits={data.commits} />
+    <div className="mx-auto max-w-6xl px-4 py-8 md:px-6">
+      <nav aria-label="Insights" className="inline-flex max-w-full gap-1 overflow-x-auto rounded-lg border border-line bg-panel p-1">
+        {(Object.keys(VIEWS) as View[]).map((v) => (
+          <Link key={v} href={href(v)} aria-current={v === view ? "page" : undefined} className={cn("flex h-8 items-center gap-2 rounded-md px-3 text-sm whitespace-nowrap", v === view ? "bg-raised font-medium text-fg" : "text-soft hover:text-fg")}>
+            {VIEWS[v][0]}{v === "issues" && !!data?.issues.items.length && <span className="text-xs text-dim tabular-nums">{data.issues.items.length}</span>}
+          </Link>
+        ))}
+      </nav>
+      <p className="mt-4 mb-6 max-w-2xl text-sm leading-6 text-soft">{VIEWS[view][1]}</p>
+
+      {!data ? <Skeleton className="h-96" />
+        : view === "connections" ? <Connections repoId={id} graph={data.dependencyGraph} selected={params.get("file")} onSelect={(file) => router.push(href("connections", file), { scroll: false })} />
+        : view === "issues" ? (
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <Issues repoId={id} issues={data.issues} />
+            <FileBars repoId={id} title="Largest files" note="Without tests" unit="line" files={data.hotspots.largestFiles} empty="No source files were found." />
+          </div>
+        ) : (
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <Commits repoId={id} repoUrl={repo?.repoUrl ?? ""} commits={data.commits} />
+            <FileBars repoId={id} title="Changed most often" note={`Last ${data.hotspots.commitsAnalysed} commits`} unit="commit" files={data.hotspots.mostChanged} empty="There is not enough history to compare." />
+          </div>
+        )}
     </div>
   );
+}
+
+export default function InsightsPage() {
+  return <Suspense><Insights /></Suspense>;
 }

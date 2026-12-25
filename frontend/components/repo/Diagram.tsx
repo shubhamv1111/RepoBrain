@@ -20,7 +20,7 @@ export default function Diagram({ code }: { code: string }) {
     (async () => {
       const { default: mermaid } = await import("mermaid");
       // "strict" sanitises labels, which come from an AI answer.
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: THEME, fontFamily: "inherit", suppressErrorRendering: true });
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: THEME, fontFamily: "inherit", suppressErrorRendering: true, flowchart: { useMaxWidth: false } });
       const svg = await mermaid.render(id, code).then((r) => r.svg, () => null);
       if (live) setResult({ code, svg });
     })();
@@ -44,8 +44,8 @@ export default function Diagram({ code }: { code: string }) {
         <CopyButton text={code} label="Copy Mermaid source" />
         <IconButton label="Expand diagram" onClick={() => setExpanded(true)}><Maximize2 className="size-4" /></IconButton>
       </div>
-      <div className="flex justify-center overflow-x-auto [&_svg]:h-auto [&_svg]:max-h-[520px]" role="img" aria-label="Architecture diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
-      <Dialog open={expanded} onClose={() => setExpanded(false)} title="Architecture" wide>
+      <div className="flex overflow-x-auto [&_svg]:mx-auto [&_svg]:shrink-0" role="img" aria-label="Architecture diagram" dangerouslySetInnerHTML={{ __html: result.svg }} />
+      <Dialog open={expanded} onClose={() => setExpanded(false)} title="How the parts fit together" wide>
         <div className="flex max-h-[75vh] justify-center overflow-auto [&_svg]:h-[72vh] [&_svg]:w-full [&_svg]:max-w-none!" dangerouslySetInnerHTML={{ __html: large }} />
       </Dialog>
     </div>

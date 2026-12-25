@@ -11,13 +11,19 @@ import re
 from typing import NamedTuple
 
 CHUNK_LINES = 60
-MAX_BLOCK_LINES = 120
+MAX_BLOCK_LINES = 80
+_MIN_PART_LINES = 20  # tiny neighbouring methods share a chunk
 
 _JS_BLOCKS = [
     (re.compile(r"^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)"), "class"),
     (re.compile(r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)"), "function"),
     (re.compile(r"^(?:export\s+)?(?:const|let|var)\s+(\w+)[^=]*=\s*(?:async\s*)?(?:function\b|\(|\w+\s*=>)"), "function"),
 ]
+
+_JS_METHOD = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|async|get|set|override|abstract)\s+)*\*?\s*([#\w$]+)\s*(?:<[^>(]*>)?\("
+)
+_JS_NOT_METHOD = {"if", "for", "while", "switch", "catch", "return", "function", "super", "new", "await"}
 
 
 class Block(NamedTuple):
@@ -66,6 +72,51 @@ def _js_blocks(lines: list[str]) -> list[Block]:
     return blocks
 
 
+def _python_methods(content: str, block: Block) -> list[tuple[int, str]]:
+    for node in ast.parse(content).body:
+        if isinstance(node, ast.ClassDef) and node.end_lineno == block.end:
+            return [
+                (min([m.lineno, *(d.lineno for d in m.decorator_list)]), m.name)
+                for m in node.body
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ]
+    return []
+
+
+def _js_methods(lines: list[str], block: Block) -> list[tuple[int, str]]:
+    body = range(block.start + 1, block.end)  # 1-based lines between the braces
+    first = next((lines[n - 1] for n in body if lines[n - 1].strip()), "")
+    level = len(first) - len(first.lstrip())  # text inside template strings can be indented less
+    if not level:
+        return []
+    methods = []
+    for n in body:
+        text = lines[n - 1]
+        if len(text) - len(text.lstrip()) != level or not text.rstrip().endswith(("{", "(", ",")):
+            continue
+        match = _JS_METHOD.match(text)
+        if not match or match.group(1) in _JS_NOT_METHOD:
+            continue
+        start = n  # keep the comment above a method with it
+        while start - 1 > block.start and lines[start - 2].strip().startswith(("*", "/*", "//", "@")):
+            start -= 1
+        methods.append((start, match.group(1)))
+    return methods
+
+
+def _split_class(block: Block, methods: list[tuple[int, str]]) -> list[Block]:
+    """Cut a long class where its methods begin, so each part can be found by name."""
+    parts: list[Block] = []
+    start, names = block.start, []
+    for line, name in methods:
+        if line - start >= _MIN_PART_LINES:
+            parts.append(Block(block.kind, ".".join(filter(None, [block.name, ", ".join(names)])), start, line - 1))
+            start, names = line, []
+        names.append(name)
+    parts.append(Block(block.kind, ".".join(filter(None, [block.name, ", ".join(names)])), start, block.end))
+    return parts
+
+
 def count_symbols(content: str, language: str) -> int:
     """Count functions and classes, including Python methods."""
     if language == "python":
@@ -104,7 +155,12 @@ def parse_file(path: str, content: str, language: str) -> list[dict]:
     cursor = 1
     for block in blocks:
         add("code", "", cursor, block.start - 1, CHUNK_LINES)
-        add(block.kind, block.name, block.start, block.end, MAX_BLOCK_LINES)
+        parts = [block]
+        if block.kind == "class" and block.end - block.start >= CHUNK_LINES:
+            methods = _python_methods(content, block) if language == "python" else _js_methods(lines, block)
+            parts = _split_class(block, methods)
+        for part in parts:
+            add(part.kind, part.name, part.start, part.end, MAX_BLOCK_LINES)
         cursor = block.end + 1
     add("code", "", cursor, len(lines), CHUNK_LINES)
     return chunks

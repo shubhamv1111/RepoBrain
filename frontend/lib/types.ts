@@ -37,6 +37,8 @@ export interface RepoOverview {
   aiError: string | null;
   mermaidDiagram: string | null;
   diagramSource: "ai" | "imports" | null;
+  /** Where to start reading, in order. */
+  readingPath: { path: string; why: string }[];
   files: FileEntry[];
 }
 
@@ -94,13 +96,11 @@ export interface Issue {
 
 export interface GraphNode {
   id: string;
-  label: string;
-  folder: string;
   lines: number;
   uses: number;
   usedBy: number;
-  /** Place on the map; null for less connected files. */
-  position: { x: number; y: number } | null;
+  /** Tests, examples and docs, which matter less when reading the code. */
+  support: boolean;
 }
 
 export interface DependencyGraph {

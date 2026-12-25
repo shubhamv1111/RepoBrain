@@ -33,7 +33,7 @@ def require_ready(repo: dict) -> None:
     if repo.get("status") != "ready":
         raise HTTPException(409, "This repository is still being indexed")
     if repo.get("schema") != SCHEMA:
-        raise HTTPException(409, "This repository was indexed by an older version. Re-index it to continue.")
+        raise HTTPException(409, "This repository was indexed by an older version. Update it to continue.")
 
 
 def sse(events) -> StreamingResponse:

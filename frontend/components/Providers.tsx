@@ -12,8 +12,12 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 30_000,
             refetchOnWindowFocus: false,
-            // Only connection problems and server crashes can fix themselves.
-            retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+            // A sleeping server can take a minute to wake up. Crashes get two more tries, refusals none.
+            retry: (count, error) => {
+              const status = error instanceof ApiError ? error.status : 500;
+              return status === 0 ? count < 40 : status >= 500 && count < 2;
+            },
+            retryDelay: 2000,
           },
         },
       }),

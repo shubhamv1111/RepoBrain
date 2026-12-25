@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator
 
 from fastapi import HTTPException
-from langchain_anthropic import ChatAnthropic
-from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage
-from langchain_openai import ChatOpenAI
 
 from config import get_settings
 from database import get_db
@@ -64,11 +62,21 @@ async def resolve_llm(identity: Identity, choice: LLMChoice | None) -> ResolvedL
     return ResolvedLLM(provider, [model], api_key, identity)
 
 
-def _build(llm: ResolvedLLM, model: str) -> BaseChatModel:
+def warm_up() -> None:
+    """Load the library behind the built-in AI ahead of the first question."""
+    import langchain_openai  # noqa: F401
+
+
+def _build(llm: ResolvedLLM, model: str):
+    """Create the chat model. The libraries take seconds to load, so only the one in use is."""
     # Sampling options are left out on purpose: several current models reject them.
     common = {"model": model, "api_key": llm.api_key, "timeout": 90, "max_retries": 1}
     if llm.provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
         return ChatAnthropic(max_tokens=4096, **common)
+    from langchain_openai import ChatOpenAI
+
     if llm.provider == "default":
         return ChatOpenAI(base_url=get_settings().default_llm_base_url, max_tokens=1500, **common)
     return ChatOpenAI(base_url=PROVIDERS[llm.provider].base_url, max_tokens=4096, **common)
@@ -126,7 +134,8 @@ async def stream_text(llm: ResolvedLLM, messages: list[BaseMessage]) -> AsyncIte
     for model in llm.models:
         started = False
         try:
-            async for chunk in _build(llm, model).astream(messages):
+            chat = await asyncio.to_thread(_build, llm, model)
+            async for chunk in chat.astream(messages):
                 if text := _text(chunk.content):
                     started = True
                     yield text

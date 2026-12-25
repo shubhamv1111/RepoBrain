@@ -28,6 +28,10 @@ class Identity:
         return self.user_id is not None
 
 
+def guest_key(guest_id: str | None) -> str | None:
+    return f"guest:{guest_id}" if guest_id and _GUEST_ID.match(guest_id) else None
+
+
 def get_identity(
     request: Request,
     authorization: str | None = Header(default=None),
@@ -52,8 +56,7 @@ def get_identity(
         return Identity(key=f"user:{claims['sub']}", ip=ip, user_id=claims["sub"])
 
     # No usable guest id means a fresh one, so nobody can read shared "anonymous" data.
-    guest = x_guest_id if x_guest_id and _GUEST_ID.match(x_guest_id) else str(uuid.uuid4())
-    return Identity(key=f"guest:{guest}", ip=ip)
+    return Identity(key=guest_key(x_guest_id) or f"guest:{uuid.uuid4()}", ip=ip)
 
 
 def _fernet() -> Fernet:

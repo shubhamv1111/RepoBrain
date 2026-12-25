@@ -2,6 +2,7 @@
 
 import ssl_setup  # noqa: F401  (use the OS certificate store; must load first)
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -11,8 +12,9 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from config import get_settings
-from database import close_db, connect_db
+from database import close_db, connect_db, prepare_db
 from routers import chat, insights, repos, settings
+from services.llm.client import warm_up
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("repobrain")
@@ -21,7 +23,11 @@ log = logging.getLogger("repobrain")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await connect_db()
+    # Slow preparations run in the background, so the server answers straight away.
+    tasks = [asyncio.create_task(prepare_db()), asyncio.create_task(asyncio.to_thread(warm_up))]
     yield
+    for task in tasks:
+        task.cancel()
     await close_db()
 
 

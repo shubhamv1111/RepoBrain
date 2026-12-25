@@ -14,10 +14,10 @@ import ReindexButton from "./ReindexButton";
 const STEPS: [RepoStatus, string][] = [
   ["cloning", "Downloading the code"],
   ["analysing", "Reading files and imports"],
-  ["saving", "Building the search index"],
+  ["saving", "Preparing search"],
 ];
 
-const homeLink = <Link href="/" className="inline-flex h-9 items-center rounded-md border border-line-strong bg-raised px-3.5 text-sm font-medium hover:border-dim">Back to home</Link>;
+const homeLink = <Link href="/" className="inline-flex h-9 items-center rounded-md border border-line-strong bg-raised px-3.5 text-sm font-medium hover:border-dim">Your repositories</Link>;
 
 function Indexing({ repoId, initial }: { repoId: string; initial: RepoStatus }) {
   const queryClient = useQueryClient();
@@ -48,8 +48,8 @@ function Indexing({ repoId, initial }: { repoId: string; initial: RepoStatus }) 
   const current = STEPS.findIndex(([s]) => s === status);
   return (
     <div className="mx-auto max-w-sm px-6 py-20">
-      <h2 className="text-lg font-semibold">{status === "queued" ? "Waiting to start" : "Indexing this repository"}</h2>
-      <p className="mt-1.5 text-sm text-soft">This usually takes under a minute.</p>
+      <h2 className="text-lg font-semibold">{status === "queued" ? "Waiting to start" : "Reading the repository"}</h2>
+      <p className="mt-1.5 text-sm text-soft">This usually takes a few seconds. Large repositories need up to a minute.</p>
       <ol className="mt-7 space-y-4" aria-live="polite">
         {STEPS.map(([step, label], i) => (
           <li key={step} className={cn("flex items-center gap-3 text-sm", i > current ? "text-dim" : "text-fg")}>
@@ -72,15 +72,15 @@ export default function RepoGate({ repoId, children }: { repoId: string; childre
   if (!repo) return <div className="space-y-4 p-6"><Skeleton className="h-28" /><Skeleton className="h-64" /></div>;
   if (repo.status === "failed") {
     return (
-      <Message title="Indexing failed" action={<><ReindexButton repo={repo} variant="primary">Try again</ReindexButton>{homeLink}</>}>
+      <Message title="This repository could not be read" action={<><ReindexButton repo={repo} variant="primary">Try again</ReindexButton>{homeLink}</>}>
         {repo.error ?? "Something went wrong while reading this repository."}
       </Message>
     );
   }
   if (repo.needsReindex) {
     return (
-      <Message title="This repository needs a fresh index" action={<ReindexButton repo={repo} variant="primary">Re-index now</ReindexButton>}>
-        It was added with an older version of RepoBrain. Re-indexing fetches the latest code and usually takes under a minute.
+      <Message title="Read this repository again?" action={<ReindexButton repo={repo} variant="primary">Read it again</ReindexButton>}>
+        It was added with an older version of RepoBrain. Reading it again fetches the latest code and usually takes a few seconds.
       </Message>
     );
   }

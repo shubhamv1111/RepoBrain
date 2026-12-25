@@ -1,9 +1,11 @@
 "use client";
 
-import { Github, LogOut } from "lucide-react";
+import { BookOpen, Github, Library, LogOut, Menu as MenuIcon, Settings } from "lucide-react";
 import { signIn, signOut } from "next-auth/react";
+import Link from "next/link";
 import { useState } from "react";
-import { Button, Dialog, IconButton, Skeleton } from "@/components/ui";
+import { Button, Dialog, Skeleton } from "@/components/ui";
+import Menu, { menuItem } from "@/components/ui/Menu";
 import { useMe } from "@/lib/queries";
 
 function GoogleMark() {
@@ -32,8 +34,8 @@ export function SignInButton({ variant = "secondary", className }: { variant?: "
       <Button variant={variant} className={className} onClick={() => setOpen(true)}>Sign in</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Sign in to RepoBrain">
         <p className="mb-5 text-sm leading-6 text-soft">
-          Signing in keeps your API key and conversations on every device, and lets you add private repositories.
-          Public repositories work without it.
+          Your repositories and conversations move to your account, so you find them on every device. You can also
+          save an API key and add private repositories.
         </p>
         <div className="grid gap-2.5">
           <Button className="h-11" busy={busy === "github"} disabled={!!busy} onClick={() => start("github")}>
@@ -50,23 +52,31 @@ export function SignInButton({ variant = "secondary", className }: { variant?: "
 
 export default function Account() {
   const { data } = useMe();
-  if (!data) return <Skeleton className="h-9" />;
-  if (!data.user) return <SignInButton className="w-full" />;
+  if (!data) return <Skeleton className="size-8 rounded-full" />;
 
-  const { name, email, image } = data.user;
+  const { name = "", email = null, image = null } = data.user ?? {};
+  const avatar = image ? (
+    // eslint-disable-next-line @next/next/no-img-element -- a tiny avatar from the sign-in provider
+    <img src={image} alt="" referrerPolicy="no-referrer" className="size-7 rounded-full" />
+  ) : data.user ? (
+    <span className="flex size-7 items-center justify-center rounded-full bg-line-strong text-xs font-semibold">{name[0]?.toUpperCase()}</span>
+  ) : <MenuIcon className="size-5" />;
+
   return (
-    <div className="flex items-center gap-2.5 pl-1.5">
-      {image ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a tiny avatar from the sign-in provider
-        <img src={image} alt="" referrerPolicy="no-referrer" className="size-7 rounded-full" />
-      ) : (
-        <span className="flex size-7 items-center justify-center rounded-full bg-raised text-xs font-semibold">{name[0]?.toUpperCase()}</span>
-      )}
-      <div className="min-w-0 flex-1 leading-tight">
-        <p className="truncate text-sm font-medium">{name}</p>
-        {email && email !== name && <p className="truncate text-xs text-dim">{email}</p>}
-      </div>
-      <IconButton label="Sign out" onClick={() => signOut({ redirectTo: "/" })}><LogOut className="size-4" /></IconButton>
+    <div className="flex items-center gap-2">
+      {!data.user && <SignInButton className="h-8 px-3" />}
+      <Menu label={data.user ? "Account" : "Menu"} trigger={avatar} className="px-1" panelClassName="right-0 w-60">
+        {data.user && (
+          <div className="mb-1.5 border-b border-line px-2.5 pt-1 pb-2.5 text-sm">
+            <p className="truncate font-medium">{name}</p>
+            {email && email !== name && <p className="truncate text-xs text-dim">{email}</p>}
+          </div>
+        )}
+        <Link href="/" className={menuItem}><Library className="size-4" /> Repositories</Link>
+        <Link href="/settings" className={menuItem}><Settings className="size-4" /> AI model and keys</Link>
+        <Link href="/docs" className={menuItem}><BookOpen className="size-4" /> How it works</Link>
+        {data.user && <button type="button" data-close className={menuItem} onClick={() => signOut({ redirectTo: "/" })}><LogOut className="size-4" /> Sign out</button>}
+      </Menu>
     </div>
   );
 }

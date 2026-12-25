@@ -8,6 +8,7 @@ import re
 from collections import Counter, defaultdict
 
 _WORD = re.compile(r"[A-Za-z]+|\d+")
+_SNAKE = re.compile(r"[A-Za-z]+(?:_[A-Za-z]+)+")
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _SIGN_IN = re.compile(r"(?i)\b(?:sign|log)[- ]?(?:in|on|up|out)\b")
 _STOPWORDS = frozenset(
@@ -44,7 +45,14 @@ def tokenize(text: str) -> list[str]:
         if len(parts) > 1:
             tokens.append(word.lower())
         tokens.extend(_stem(p.lower()) for p in parts if len(p) > 1)
+    tokens.extend(name.replace("_", "").lower() for name in _SNAKE.findall(text))
     return [t for t in tokens if t not in _STOPWORDS]
+
+
+def _joined_pairs(query: str) -> list[str]:
+    """ "parse options" may be about parseOptions or parse_options, which are indexed as one word."""
+    words = [w.lower() for w in _WORD.findall(query) if w.lower() not in _STOPWORDS]
+    return [a + b for a, b in zip(words, words[1:])]
 
 
 class KeywordIndex:
@@ -68,6 +76,9 @@ class KeywordIndex:
         for token in list(weights):
             for other in _SYNONYMS.get(token, ()):
                 weights.setdefault(_stem(other), 0.4)
+
+        for pair in _joined_pairs(query):
+            weights[pair] = 1.5
 
         scores: dict[int, float] = defaultdict(float)
         total = len(self._lengths)

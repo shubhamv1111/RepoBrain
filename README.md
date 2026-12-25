@@ -6,13 +6,14 @@ Understand any GitHub repository. Paste a link and get a summary, an architectur
 
 | Page | What you get |
 | --- | --- |
-| **Overview** | A plain-language summary, an architecture diagram, languages and size |
-| **Chat** | Answers about the code, streamed as they are written. Every citation opens the file at the cited lines |
-| **Code** | A file browser with search and syntax highlighting |
-| **Insights** | Import graph, possible issues with advice, files that change most, recent commits |
+| **Home** | Your repositories, and a field to add one |
+| **Overview** | What the project is, which files to read first, and how the parts fit together |
+| **Code** | A file browser that says what each file is for and what uses it |
+| **Chat** | Answers about the code. Every citation opens the cited lines beside the answer |
+| **Insights** | Which files depend on each other, possible issues with advice, and recent activity |
 | **Settings** | Use the built-in AI, or your own OpenAI, Claude or Gemini key with any model |
 
-It works without an account. Signing in with GitHub or Google saves your API key (encrypted) and conversations, and lets you add private repositories.
+It works without an account. Signing in with GitHub or Google keeps your repositories, conversations and API key (encrypted), and lets you add private repositories.
 
 ## Run it locally
 
@@ -65,7 +66,9 @@ frontend/                 Next.js
   app/                    pages
   components/             UI, grouped by page
   lib/                    API client, data hooks, types
-docs/architecture.md      how it works inside, and why
+docs/
+  product-flow.md         what each screen is for and how they connect
+  architecture.md         how it works inside, and why
 ```
 
 ## Tests

@@ -6,15 +6,16 @@ import asyncio
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 
-from database import get_db
+from database import WORKER, get_db
 from models.requests import LLMChoice, ReindexRequest, RepoCreate
 from routers.common import get_repo, sse
-from security import Identity, get_identity
+from security import Identity, get_identity, guest_key
 from services.github_service import RepoUnavailable, fetch_repo_info, parse_repo_url
 from services.ingestion import pipeline
 from services.llm.client import ResolvedLLM, resolve_llm
+from services.search import semantic
 
 router = APIRouter(tags=["repos"])
 
@@ -39,23 +40,45 @@ def _card(doc: dict) -> dict:
 
 
 @router.get("/repos")
-async def list_repos(limit: int = 12, identity: Identity = Depends(get_identity)):
-    """Recently indexed public repositories, plus the caller's private ones."""
-    limit = max(1, min(limit, 50))
-    cursor = (
-        get_db()
-        .repos.find(
-            {"status": {"$ne": "failed"}, "$or": [{"isPublic": {"$ne": False}}, {"ownerId": identity.key}]},
-            {"owner": 1, "name": 1, "description": 1, "isPublic": 1, "status": 1, "metrics": 1,
-             "languages": 1, "schema": 1, "indexedAt": 1, "createdAt": 1},
-        )
-        .sort("createdAt", -1)
-        .limit(limit * 3)
+async def list_repos(identity: Identity = Depends(get_identity)):
+    """The caller's library: only what they added themselves."""
+    cursor = get_db().repos.find(
+        {"savedBy": identity.key},
+        {"owner": 1, "name": 1, "description": 1, "isPublic": 1, "status": 1, "metrics": 1,
+         "languages": 1, "schema": 1, "indexedAt": 1},
     )
-    unique: dict[str, dict] = {}
-    async for doc in cursor:  # older data can hold the same repository several times
-        unique.setdefault(f"{doc['owner']}/{doc['name']}".lower(), _card(doc))
-    return {"repos": list(unique.values())[:limit]}
+    docs = await cursor.to_list(200)
+    now = datetime.now(timezone.utc)
+    docs.sort(key=lambda d: now if d["status"] not in _FINISHED else d.get("indexedAt") or d["_id"].generation_time, reverse=True)
+    return {"repos": [_card(d) for d in docs]}
+
+
+@router.delete("/repos/{repo_id}", status_code=204)
+async def remove_repo(repo_id: str, identity: Identity = Depends(get_identity)):
+    """Take a repository out of the caller's library. A private one is deleted for good."""
+    db = get_db()
+    repo = await get_repo(repo_id, identity, {"status": 1})
+    if repo.get("isPublic") is False:
+        if repo["status"] not in _FINISHED:
+            raise HTTPException(409, "Wait until indexing has finished, then remove it.")
+        await db.repos.delete_one({"_id": repo["_id"]})
+        await db.files.delete_many({"repoId": repo_id})
+        await asyncio.to_thread(semantic.delete_index, repo_id)
+    else:
+        await db.repos.update_one({"_id": repo["_id"]}, {"$pull": {"savedBy": identity.key}})
+    await db.sessions.delete_many({"repoId": repo_id, "ownerKey": identity.key})
+
+
+@router.post("/library/claim", status_code=204)
+async def claim_guest_work(identity: Identity = Depends(get_identity), x_guest_id: str | None = Header(default=None)):
+    """After signing in, move what this browser added as a guest to the account."""
+    guest = guest_key(x_guest_id)
+    if not identity.signed_in or not guest:
+        raise HTTPException(400, "Nothing to move")
+    db = get_db()
+    await db.sessions.update_many({"ownerKey": guest}, {"$set": {"ownerKey": identity.key}})
+    await db.repos.update_many({"savedBy": guest}, {"$addToSet": {"savedBy": identity.key}})
+    await db.repos.update_many({"savedBy": guest}, {"$pull": {"savedBy": guest}})
 
 
 async def _optional_llm(identity: Identity, choice: LLMChoice | None) -> ResolvedLLM | None:
@@ -88,6 +111,7 @@ async def add_repo(body: RepoCreate, identity: Identity = Depends(get_identity))
         repo_id = str(existing["_id"])
         busy = existing["status"] not in _FINISHED
         current = existing["status"] == "ready" and existing.get("schema") == pipeline.SCHEMA
+        await db.repos.update_one({"_id": existing["_id"]}, {"$addToSet": {"savedBy": identity.key}})
         if busy or current:
             return {"repoId": repo_id, "alreadyIndexed": current}
 
@@ -100,13 +124,14 @@ async def add_repo(body: RepoCreate, identity: Identity = Depends(get_identity))
         "isPublic": not info["private"],
         "ownerId": owner_id,
         "status": "queued",
+        "worker": WORKER,
         "error": None,
     }
     llm = await _optional_llm(identity, body.llm)
     if existing:
         await db.repos.update_one({"_id": existing["_id"]}, {"$set": fields})
     else:
-        result = await db.repos.insert_one({**fields, "createdAt": datetime.now(timezone.utc)})
+        result = await db.repos.insert_one({**fields, "savedBy": [identity.key], "createdAt": datetime.now(timezone.utc)})
         repo_id = str(result.inserted_id)
     pipeline.start_indexing(repo_id, info["owner"], info["name"], token, llm)
     return {"repoId": repo_id, "alreadyIndexed": False}
@@ -126,7 +151,7 @@ async def reindex(repo_id: str, body: ReindexRequest, identity: Identity = Depen
     llm = await _optional_llm(identity, body.llm)
     # Matching on the status makes two quick clicks start one job.
     claimed = await get_db().repos.update_one(
-        {"_id": repo["_id"], "status": {"$in": _FINISHED}}, {"$set": {"status": "queued", "error": None}}
+        {"_id": repo["_id"], "status": {"$in": _FINISHED}}, {"$set": {"status": "queued", "worker": WORKER, "error": None}}
     )
     if claimed.modified_count:
         pipeline.start_indexing(repo_id, repo["owner"], repo["name"], token, llm)

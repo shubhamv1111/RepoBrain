@@ -4,14 +4,15 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import AskBox from "@/components/repo/AskBox";
 import Diagram from "@/components/repo/Diagram";
 import { Button, Panel, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useRepo } from "@/lib/queries";
 import type { RepoOverview } from "@/lib/types";
-import { LANGUAGE_COLORS, languageName, timeAgo } from "@/lib/utils";
+import { askHref, codeHref, LANGUAGE_COLORS, languageName, plural, timeAgo } from "@/lib/utils";
 
-const STARTERS = ["What does this project do, and how do I run it?", "Where does execution start, and what happens next?", "What changed in the latest commits?"];
+const STARTERS = ["How do I install and run it?", "Where does execution start, and what happens next?", "What changed in the latest commits?"];
 
 /** The summary is plain text, except that file names come in `backticks`. */
 const withCode = (text: string) =>
@@ -44,25 +45,35 @@ function Summary({ repo }: { repo: RepoOverview }) {
   );
 }
 
-function Languages({ languages }: { languages: RepoOverview["languages"] }) {
-  const shown = languages.filter((l) => l.percent >= 0.1).slice(0, 6);
-  const color = (name: string) => LANGUAGE_COLORS[name] ?? "#6d727c";
-  if (!shown.length) return <p className="text-sm text-dim">No programming languages found.</p>;
+function Facts({ repo }: { repo: RepoOverview }) {
+  const languages = repo.languages.filter((l) => l.percent >= 1).slice(0, 4);
   return (
-    <>
-      <div className="mb-4 flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-        {shown.map((l) => <div key={l.name} style={{ flexGrow: l.percent, background: color(l.name) }} className="min-w-1" />)}
-      </div>
-      <ul className="space-y-2 text-sm">
-        {shown.map((l) => (
-          <li key={l.name} className="flex items-center gap-2.5">
-            <span className="size-2.5 rounded-full" style={{ background: color(l.name) }} aria-hidden />
-            {languageName(l.name)}
-            <span className="ml-auto text-dim tabular-nums">{l.percent}%</span>
+    <ul className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-soft">
+      {languages.map((l) => (
+        <li key={l.name} className="flex items-center gap-2"><span aria-hidden className="size-2.5 rounded-full" style={{ background: LANGUAGE_COLORS[l.name] ?? "#6d727c" }} />{languageName(l.name)} <span className="text-dim tabular-nums">{Math.round(l.percent)}%</span></li>
+      ))}
+      <li className="tabular-nums">{plural(repo.metrics!.files, "file")}</li>
+      <li className="tabular-nums">{plural(repo.metrics!.lines, "line")}</li>
+      {repo.indexedAt && <li className="text-dim">Code from {timeAgo(repo.indexedAt)}</li>}
+    </ul>
+  );
+}
+
+function ReadingPath({ repo }: { repo: RepoOverview }) {
+  return (
+    <Panel title="Read these first">
+      {!repo.readingPath.length && <p className="p-5 text-sm text-soft">There is no source code to read here. <Link href={`/repo/${repo.id}/code`} className="text-brand hover:underline">Browse all files</Link></p>}
+      <ol className="divide-y divide-line">
+        {repo.readingPath.map(({ path, why }, i) => (
+          <li key={path}>
+            <Link href={codeHref(repo.id, { path })} className="group flex items-baseline gap-4 px-5 py-3 hover:bg-raised/50">
+              <span className="w-3 shrink-0 text-sm text-brand tabular-nums">{i + 1}</span>
+              <span className="min-w-0 flex-1"><span className="block truncate font-mono text-[13px] group-hover:text-brand">{path}</span><span className="mt-0.5 block text-sm leading-6 text-soft">{why}</span></span>
+            </Link>
           </li>
         ))}
-      </ul>
-    </>
+      </ol>
+    </Panel>
   );
 }
 
@@ -71,36 +82,27 @@ export default function OverviewPage() {
   const { data: repo } = useRepo(id);
   if (!repo?.metrics) return null;
 
-  const facts = [["Files", repo.metrics.files], ["Lines", repo.metrics.lines], ["Functions and classes", repo.metrics.symbols], ["Recent commits read", repo.metrics.commits]] as const;
   return (
-    <div className="mx-auto max-w-6xl space-y-9 px-4 py-8 md:px-6">
-      <Summary repo={repo} />
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <Panel title="Architecture" aside={repo.mermaidDiagram && <span className="text-xs text-dim">{repo.diagramSource === "ai" ? "Drawn by AI from the code structure" : "Folders that import each other"}</span>}>
-          <div className="p-5">
-            {repo.mermaidDiagram ? <Diagram code={repo.mermaidDiagram} /> : <p className="text-sm text-dim">{repo.aiStatus === "pending" ? "Drawing the diagram." : "There is not enough structure to draw a diagram."}</p>}
-          </div>
+    <div className="mx-auto max-w-5xl space-y-8 px-4 py-8 md:px-6 md:py-10">
+      <div><Summary repo={repo} /><Facts repo={repo} /></div>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <ReadingPath repo={repo} />
+        <Panel title="Ask a question">
+          <div className="p-4 pb-3"><AskBox repoId={id} placeholder="How does it work?" /></div>
+          <ul className="pb-2">
+            {STARTERS.map((q) => (
+              <li key={q}><Link href={askHref(id, q)} className="group flex items-start gap-3 px-5 py-2 text-sm leading-6 text-soft hover:text-fg"><span className="flex-1">{q}</span><ArrowRight className="mt-1 size-4 shrink-0 text-dim group-hover:text-brand" /></Link></li>
+            ))}
+          </ul>
         </Panel>
-        <div className="space-y-6">
-          <Panel title="Ask about it">
-            <ul className="divide-y divide-line">
-              {STARTERS.map((q) => (
-                <li key={q}>
-                  <Link href={`/repo/${id}/chat?q=${encodeURIComponent(q)}`} className="group flex items-start gap-3 px-5 py-3 text-sm leading-6 text-soft hover:text-fg">
-                    <span className="flex-1">{q}</span><ArrowRight className="mt-1 size-4 shrink-0 text-dim group-hover:text-brand" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-          <Panel title="Languages"><div className="p-5"><Languages languages={repo.languages} /></div></Panel>
-          <Panel title="Size" aside={repo.indexedAt && <span className="text-xs text-dim">Indexed {timeAgo(repo.indexedAt)}</span>}>
-            <dl className="space-y-2.5 p-5 text-sm">
-              {facts.map(([label, value]) => <div key={label} className="flex justify-between gap-4"><dt className="text-soft">{label}</dt><dd className="tabular-nums">{value.toLocaleString("en")}</dd></div>)}
-            </dl>
-          </Panel>
-        </div>
       </div>
+
+      <Panel title="How the parts fit together" aside={repo.mermaidDiagram && <span className="text-xs text-dim">{repo.diagramSource === "ai" ? "Drawn by AI from the code structure" : "Folders that import each other"}</span>}>
+        <div className="p-5">
+          {repo.mermaidDiagram ? <Diagram code={repo.mermaidDiagram} /> : <p className="text-sm text-dim">{repo.aiStatus === "pending" ? "Drawing the diagram." : "There is not enough structure to draw a diagram."}</p>}
+        </div>
+      </Panel>
     </div>
   );
 }

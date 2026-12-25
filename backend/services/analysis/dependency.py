@@ -1,14 +1,14 @@
-"""Build a file-level import graph, with a layout the frontend can draw directly."""
+"""Find which files import each other."""
 
 from __future__ import annotations
 
 import posixpath
 import re
-from collections import defaultdict
+from collections import Counter
+
+from services.paths import is_support
 
 MAX_NODES = 400
-MAX_MAP_NODES = 30  # more than this cannot be read at once
-_MAX_COLUMN = 10
 
 _PY_IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)|import[ \t]+([\w., \t]+))", re.M)
 _JS_IMPORT = re.compile(
@@ -95,92 +95,19 @@ def find_imports(files: list[dict]) -> dict[str, set[str]]:
     return graph
 
 
-def _layout(nodes: list[str], edges: list[tuple[str, str]]) -> dict[str, dict]:
-    """Place importers left of what they import, and keep connected files near each other."""
-    outgoing, incoming = defaultdict(list), defaultdict(list)
-    for a, b in edges:
-        outgoing[a].append(b)
-        incoming[b].append(a)
-
-    # Drop edges that close a cycle, then rank by the longest path.
-    state: dict[str, int] = {}
-    order: list[str] = []
-    forward: dict[str, list[str]] = defaultdict(list)
-
-    def visit(node: str) -> None:
-        state[node] = 1
-        for nxt in outgoing[node]:
-            if state.get(nxt) == 1:
-                continue
-            forward[node].append(nxt)
-            if nxt not in state:
-                visit(nxt)
-        state[node] = 2
-        order.append(node)
-
-    for node in sorted(nodes, key=lambda n: (len(incoming[n]), n)):
-        if node not in state:
-            visit(node)
-
-    rank = dict.fromkeys(nodes, 0)
-    for node in reversed(order):
-        for nxt in forward[node]:
-            rank[nxt] = max(rank[nxt], rank[node] + 1)
-
-    columns = defaultdict(list)
-    for node in sorted(nodes):
-        columns[rank[node]].append(node)
-    place = {n: i for column in columns.values() for i, n in enumerate(column)}
-    for _ in range(4):
-        for r in sorted(columns):
-            def centre(n: str) -> float:
-                near = [place[m] for m in (*incoming[n], *outgoing[n])]
-                return sum(near) / len(near) if near else place[n]
-
-            columns[r].sort(key=centre)
-            place.update({n: i for i, n in enumerate(columns[r])})
-
-    positions, x = {}, 0
-    for r in sorted(columns):
-        # Split tall columns, so the picture stays wide enough to read.
-        column = columns[r]
-        parts = -(-len(column) // _MAX_COLUMN)
-        for part in range(parts):
-            group = column[part::parts]
-            for i, node in enumerate(group):
-                positions[node] = {"x": x, "y": int((i - (len(group) - 1) / 2) * 72)}
-            x += 250
-    return positions
-
-
 def build_dependency_graph(files: list[dict], imports: dict[str, set[str]]) -> dict:
+    """List connected files, the ones that most others rely on first, and the links between them."""
     edges = [(a, b) for a, targets in imports.items() for b in sorted(targets)]
-    uses, used_by = defaultdict(int), defaultdict(int)
-    for a, b in edges:
-        uses[a] += 1
-        used_by[b] += 1
-
-    connected = sorted({n for e in edges for n in e}, key=lambda n: (-(uses[n] + used_by[n]), n))
-    kept = connected[:MAX_NODES]
-    on_map = set(kept[:MAX_MAP_NODES])
-    known = set(kept)
-    edges = [(a, b) for a, b in edges if a in known and b in known]
-    positions = _layout(sorted(on_map), [(a, b) for a, b in edges if a in on_map and b in on_map])
+    uses, used_by = Counter(a for a, _ in edges), Counter(b for _, b in edges)
     lines = {f["path"]: f["lines"] for f in files}
 
+    ranked = sorted({n for e in edges for n in e}, key=lambda n: (is_support(n), -used_by[n], -uses[n], n))
+    kept = set(ranked[:MAX_NODES])
     return {
-        "totalConnected": len(connected),
+        "totalConnected": len(ranked),
         "nodes": [
-            {
-                "id": n,
-                "label": n.rsplit("/", 1)[-1],
-                "folder": posixpath.dirname(n),
-                "lines": lines.get(n, 0),
-                "uses": uses[n],
-                "usedBy": used_by[n],
-                "position": positions.get(n),  # only the most connected files are on the map
-            }
-            for n in kept
+            {"id": n, "lines": lines.get(n, 0), "uses": uses[n], "usedBy": used_by[n], "support": is_support(n)}
+            for n in ranked[:MAX_NODES]
         ],
-        "edges": [{"source": a, "target": b} for a, b in edges],
+        "edges": [{"source": a, "target": b} for a, b in edges if a in kept and b in kept],
     }

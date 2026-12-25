@@ -6,6 +6,8 @@ import ast
 import re
 from typing import NamedTuple
 
+from services.paths import TEST
+
 MAX_ISSUES = 200
 MAX_PER_RULE = 40
 
@@ -53,7 +55,6 @@ RULES = [
 _BY_ID = {r.id: r for r in RULES}
 _ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
 _PLACEHOLDER = re.compile(r"(?i)example|your|change|placeholder|dummy|sample|test|xxx|\.\.\.|\*\*\*|<.*>|\$\{|process\.env|getenv")
-_TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|spec|fixtures|examples?|mocks?)/|(?:^|/)test_|[._](?:test|spec)\.|conftest\.py$")
 _NOT_SOURCE = {"markdown", "text", "json", "css", "scss", "html"}
 
 
@@ -80,7 +81,7 @@ def detect_issues(files: list[dict]) -> dict:
     found: list[tuple[str, str, int, str]] = []
     for f in files:
         path, language, content = f["path"], f["language"], f["content"]
-        is_test = bool(_TEST_PATH.search(path))
+        is_test = bool(TEST.search(path))
         prose = language in _NOT_SOURCE
 
         for rule in RULES:

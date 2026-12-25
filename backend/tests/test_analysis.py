@@ -1,4 +1,4 @@
-from services.analysis.architecture import _parse, folder_diagram
+from services.analysis.architecture import _parse, folder_diagram, reading_path
 from services.analysis.dependency import build_dependency_graph, find_imports
 from services.analysis.issues import detect_issues
 from services.search.keyword import KeywordIndex, tokenize
@@ -59,9 +59,21 @@ def test_keyword_search():
     ]
     assert KeywordIndex(chunks).search("how does authentication work?", 5)[0] == 1
     assert KeywordIndex(chunks).search("zzz", 5) == []
+    named = [{"path": "a", "name": "", "content": "options " * 5 + "parse"}, {"path": "b", "name": "", "content": "x parseOptions y z"},
+             {"path": "c", "name": "", "content": "other words here"}]
+    assert KeywordIndex(named).search("how does it parse options", 5)[0] == 1
 
 
 def test_summary_parsing():
-    summary, diagram = _parse('SUMMARY:\nIt works.\n\nDIAGRAM:\n```mermaid\nflowchart TD\n  A["x"] --> B["y"]\n```')
+    summary, steps, diagram = _parse('SUMMARY:\nIt works.\n\nREAD:\n1. `src/a.py` | Starts it all\nno path here\n\nDIAGRAM:\n```mermaid\nflowchart TD\n  A["x"] --> B["y"]\n```')
     assert summary == "It works." and diagram.startswith("flowchart TD") and "`" not in diagram
-    assert _parse("SUMMARY: Only text")[1] is None
+    assert steps == [{"path": "src/a.py", "why": "Starts it all"}]
+    assert _parse("SUMMARY: Only text") == ("Only text", [], None)
+
+
+def test_reading_path_skips_tests():
+    files = [make(p, "x", "python") for p in ("main.py", "core.py", "tests/test_core.py", "util.py")]
+    imports = {"main.py": {"core.py"}, "util.py": {"core.py"}, "tests/test_core.py": {"core.py", "util.py"}}
+    assert [s["path"] for s in reading_path(files, imports)] == ["main.py", "core.py", "util.py"]
+    graph = build_dependency_graph(files, imports)
+    assert graph["nodes"][0]["id"] == "core.py" and graph["nodes"][-1]["support"]

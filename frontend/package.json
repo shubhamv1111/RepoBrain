@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.21",
-    "@xyflow/react": "^12.10.1",
     "clsx": "^2.1.1",
     "highlight.js": "^11.13.0",
     "jose": "^6.3.1",

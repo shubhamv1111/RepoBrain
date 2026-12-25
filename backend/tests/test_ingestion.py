@@ -69,3 +69,15 @@ def test_js_blocks():
     chunks = {c["name"]: c for c in parse_file("f.tsx", TYPESCRIPT, "typescript")}
     assert (chunks["Page"]["startLine"], chunks["Page"]["endLine"]) == (3, 7)
     assert (chunks["add"]["startLine"], chunks["add"]["endLine"]) == (9, 9)
+
+
+def test_long_classes_split_by_method():
+    body = "\n".join(f"    step({i});" for i in range(30))
+    js = "class Command {\n" + "".join(f"  /** About {n}. */\n  {n}(a, b) {{\n{body}\n  }}\n\n" for n in ("parse", "help", "run")) + "}\n"
+    py = "class Command:\n" + "".join(f"    def {n}(self):\n" + "        x = 1\n" * 30 for n in ("parse", "help", "run"))
+    for path, code, language in (("a.js", js, "javascript"), ("a.py", py, "python")):
+        chunks = [c for c in parse_file(path, code, language) if c["type"] == "class"]
+        assert [c["name"] for c in chunks if c["name"] != "Command"] == ["Command.parse", "Command.help", "Command.run"]
+        assert "help" in chunks[-2]["content"].split("\n")[0 if language == "python" else 1]
+        for before, after in zip(chunks, chunks[1:]):
+            assert after["startLine"] == before["endLine"] + 1

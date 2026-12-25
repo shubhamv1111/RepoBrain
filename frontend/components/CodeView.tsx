@@ -33,7 +33,7 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
 }
 
 /** A file from the index, with an optional marked line range scrolled into view. */
-export default function CodeView({ repoId, path, start, end, actions }: { repoId: string; path: string; start?: number; end?: number; actions?: React.ReactNode }) {
+export default function CodeView({ repoId, path, start, end, actions, context }: { repoId: string; path: string; start?: number; end?: number; actions?: React.ReactNode; context?: React.ReactNode }) {
   const { data, error } = useFile(repoId, path);
   const scroller = useRef<HTMLDivElement>(null);
   const html = useHighlight(data?.content ?? "", data?.language ?? "text");
@@ -53,6 +53,7 @@ export default function CodeView({ repoId, path, start, end, actions }: { repoId
         {data && <CopyButton text={data.content} label="Copy file" />}
         {actions}
       </div>
+      {context}
       {error ? (
         <div className="p-4"><Notice>{error.message}</Notice></div>
       ) : !data ? (

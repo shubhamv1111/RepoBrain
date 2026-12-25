@@ -12,6 +12,7 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 
 import config
+from services.ingestion.pipeline import SCHEMA
 
 LOCAL = "mongodb://127.0.0.1:27017"
 SECRET = "test-secret-that-is-long-enough-for-hs256"
@@ -42,6 +43,7 @@ async def api():
     from main import app
 
     await database.connect_db()
+    await database.prepare_db()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test/api") as client:
         yield client
     await database._client.drop_database(name)
@@ -102,12 +104,45 @@ async def test_guests_cannot_save(api):
 
 
 async def test_private_repos_are_hidden_from_others(api):
-    repo_id = await add_repo(isPublic=False, ownerId="user:github:1", schema=2, metrics={})
+    repo_id = await add_repo(isPublic=False, ownerId="user:github:1", schema=SCHEMA, metrics={})
     assert (await api.get(f"/repos/{repo_id}/overview", headers=user())).status_code == 200
     for headers in ({}, user("github:2")):
         assert (await api.get(f"/repos/{repo_id}/overview", headers=headers)).status_code == 404
         listed = (await api.get("/repos", headers=headers)).json()["repos"]
         assert repo_id not in [r["id"] for r in listed]
+
+
+async def test_library_is_personal_and_follows_sign_in(api):
+    from database import get_db
+
+    guest_id = str(uuid.uuid4())
+    guest, member = {"X-Guest-Id": guest_id}, user("google:7")
+    repo_id = await add_repo(savedBy=[f"guest:{guest_id}"], metrics={})
+    await get_db().sessions.insert_one({"repoId": repo_id, "ownerKey": f"guest:{guest_id}", "title": "t", "messages": [], "updatedAt": datetime.now(timezone.utc)})
+
+    async def library(headers):
+        return [r["id"] for r in (await api.get("/repos", headers=headers)).json()["repos"]]
+
+    assert await library(guest) == [repo_id] and await library(member) == []
+    assert (await api.post("/library/claim", headers=guest)).status_code == 400
+    assert (await api.post("/library/claim", headers={**member, **guest})).status_code == 204
+    assert await library(guest) == [] and await library(member) == [repo_id]
+    assert len((await api.get(f"/repos/{repo_id}/sessions", headers=member)).json()["sessions"]) == 1
+
+    assert (await api.delete(f"/repos/{repo_id}", headers=member)).status_code == 204
+    assert await library(member) == []
+    assert (await api.get(f"/repos/{repo_id}/overview")).status_code == 200  # public data stays for others
+
+
+async def test_removing_a_private_repo_deletes_it(api):
+    from database import get_db
+
+    repo_id = await add_repo(isPublic=False, ownerId="user:github:1", savedBy=["user:github:1"], metrics={})
+    await get_db().files.insert_one({"repoId": repo_id, "path": "a.py"})
+    assert (await api.delete(f"/repos/{repo_id}", headers=user("github:2"))).status_code == 404
+    assert (await api.delete(f"/repos/{repo_id}", headers=user())).status_code == 204
+    assert (await api.get(f"/repos/{repo_id}/overview", headers=user())).status_code == 404
+    assert await get_db().files.count_documents({"repoId": repo_id}) == 0
 
 
 async def test_chat_streams_saves_and_stays_private(api, monkeypatch):
@@ -119,7 +154,7 @@ async def test_chat_streams_saves_and_stays_private(api, monkeypatch):
             yield part
 
     monkeypatch.setattr("routers.chat.stream_text", answer)
-    repo_id = await add_repo(schema=2, version="1", metrics={"files": 1, "lines": 2}, recentCommits=[])
+    repo_id = await add_repo(schema=SCHEMA, version="1", metrics={"files": 1, "lines": 2}, recentCommits=[])
     await get_db().files.insert_one(
         {"repoId": repo_id, "path": "app/[id]/auth.py", "content": "def login():\n    pass", "language": "python", "lines": 2}
     )
@@ -138,6 +173,16 @@ async def test_chat_streams_saves_and_stays_private(api, monkeypatch):
     rating = {"messageId": events[-1]["messageId"], "sessionId": session, "liked": True}
     assert (await api.post("/feedback", json=rating, headers=stranger)).status_code == 404
     assert (await api.post("/feedback", json=rating, headers=me)).status_code == 204
+
+
+async def test_restart_fails_only_jobs_of_other_processes(api):
+    import database
+
+    lost = await add_repo(status="cloning", worker="an older process")
+    running = await add_repo(status="cloning", worker=database.WORKER)
+    await database.prepare_db()
+    assert (await api.get(f"/repos/{lost}/overview")).json()["status"] == "failed"
+    assert (await api.get(f"/repos/{running}/overview")).json()["status"] == "cloning"
 
 
 async def test_repos_from_older_versions_ask_for_a_reindex(api):

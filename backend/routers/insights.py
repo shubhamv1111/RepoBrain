@@ -46,7 +46,8 @@ async def overview(repo_id: str, identity: Identity = Depends(get_identity)):
         "aiError": repo.get("aiError") if ready else None,
         "mermaidDiagram": repo.get("mermaidDiagram") if ready else None,
         "diagramSource": repo.get("diagramSource") if ready else None,
-        "semantic": repo.get("semantic") if ready else None,
+        "readingPath": repo.get("readingPath", []) if ready else [],
+        "saved": identity.key in repo.get("savedBy", []),
         "files": files,
     }
 
