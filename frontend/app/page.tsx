@@ -1,84 +1,16 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
+import { BookOpenText, CloudOff, Loader2, Lock, MessagesSquare, Network, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import AddRepository, { useAddRepository } from "@/components/home/AddRepository";
+import ProductPreview from "@/components/home/ProductPreview";
 import RemoveButton from "@/components/repo/RemoveButton";
-import { SignInButton } from "@/components/shell/Account";
-import { Button, inputClass, Message, Notice, Skeleton } from "@/components/ui";
-import { api } from "@/lib/api";
-import { useMe, useRepos } from "@/lib/queries";
+import { Button, Message, Notice } from "@/components/ui";
+import OwnerAvatar from "@/components/ui/OwnerAvatar";
+import { HomeSkeleton } from "@/components/ui/skeletons";
+import { useRepos } from "@/lib/queries";
 import type { RepoCard } from "@/lib/types";
-import { cn, languageName, plural, timeAgo } from "@/lib/utils";
-
-function useAddRepository() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ url, token }: { url: string; token?: string }) => api.addRepo(url, token),
-    onSuccess: ({ repoId }) => {
-      router.push(`/repo/${repoId}`);
-      queryClient.invalidateQueries({ queryKey: ["repos"], refetchType: "none" }); // refetch on the next visit, not mid-way
-    },
-  });
-}
-
-function AddRepository() {
-  const me = useMe();
-  const add = useAddRepository();
-  const [url, setUrl] = useState("");
-  const [isPrivate, setIsPrivate] = useState(false);
-  const [token, setToken] = useState("");
-
-  return (
-    <form onSubmit={(e) => { e.preventDefault(); if (url.trim()) add.mutate({ url: url.trim(), token: isPrivate ? token.trim() : undefined }); }}>
-      <label htmlFor="repo-url" className="sr-only">GitHub repository link</label>
-      <div className="flex flex-col gap-2.5 sm:flex-row">
-        <input
-          id="repo-url"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="github.com/owner/repo"
-          autoComplete="off"
-          spellCheck={false}
-          className={cn(inputClass, "h-12 shrink-0 px-4 font-mono text-[15px] sm:w-auto sm:flex-1")}
-        />
-        <Button type="submit" variant="primary" className="h-12 px-6" busy={add.isPending || add.isSuccess} disabled={!url.trim() || (isPrivate && !token.trim())}>
-          Add
-        </Button>
-      </div>
-
-      <label className="mt-3.5 inline-flex items-center gap-2.5 text-sm text-soft">
-        <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} className="size-4 accent-brand" />
-        This is a private repository
-      </label>
-
-      {isPrivate && (
-        <div className="mt-3 animate-appear rounded-lg border border-line bg-panel p-4">
-          {me.data?.user ? (
-            <>
-              <label htmlFor="gh-token" className="text-sm font-medium">GitHub access token</label>
-              <input id="gh-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_..." className={cn(inputClass, "mt-2 font-mono")} />
-              <p className="mt-2 text-xs leading-5 text-dim">
-                <a className="text-soft underline underline-offset-2 hover:text-fg" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">Create a token</a>{" "}
-                with read access to “Contents”. It is used for this download only and never stored. Only you will see this repository.
-              </p>
-            </>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm text-soft">Sign in first, so that only you can open it.</p>
-              <SignInButton />
-            </div>
-          )}
-        </div>
-      )}
-
-      {add.isError && <div className="mt-4"><Notice>{add.error.message}</Notice></div>}
-    </form>
-  );
-}
+import { cn, LANGUAGE_COLORS, languageName, plural, timeAgo } from "@/lib/utils";
 
 const EXAMPLES = [
   ["expressjs/cors", "A small Node.js middleware"],
@@ -86,74 +18,99 @@ const EXAMPLES = [
   ["tj/commander.js", "A command-line toolkit for Node.js"],
 ] as const;
 
-const STEPS = [
-  ["Get the picture", "A short summary, the main parts, and the files to read first."],
-  ["Read and ask", "Browse the code, or ask how something works. Answers link to the exact lines."],
-  ["Look closer", "See which files depend on each other, what looks risky and what keeps changing."],
-] as const;
+const STEPS: [string, string, LucideIcon][] = [
+  ["Get the picture", "A short summary, the main parts, and the files to read first.", BookOpenText],
+  ["Read and ask", "Browse the code, or ask how something works. Answers link to the exact lines.", MessagesSquare],
+  ["Look closer", "See which files depend on each other, what looks risky and what keeps changing.", Network],
+];
 
-function RepoRow({ repo }: { repo: RepoCard }) {
-  const about = [repo.language && languageName(repo.language), repo.files > 0 && plural(repo.files, "file"), repo.indexedAt && `read ${timeAgo(repo.indexedAt)}`].filter(Boolean).join(" · ");
-  const state = repo.status === "failed" ? <span className="text-bad">Could not be read</span>
-    : repo.needsReindex ? <span className="text-warn">Needs to be read again</span>
-    : repo.status !== "ready" ? <span className="text-brand">Being read now</span>
-    : about;
+function State({ repo }: { repo: RepoCard }) {
+  const pill = (tone: string, text: string) => <span className={cn("rounded-full px-2.5 py-1 font-medium", tone)}>{text}</span>;
+  if (repo.status === "failed") return pill("bg-bad/12 text-bad", "Could not be read");
+  if (repo.needsReindex) return pill("bg-warn/12 text-warn", "Needs to be read again");
+  if (repo.status !== "ready") return pill("flex items-center gap-1.5 bg-brand/12 text-brand", "Being read now");
   return (
-    <li className="group relative flex items-center gap-3 px-4 py-4 hover:bg-raised/40 md:px-5">
-      <div className="min-w-0 flex-1">
-        <Link href={`/repo/${repo.id}`} className="flex items-center gap-2 font-medium group-hover:text-brand after:absolute after:inset-0">
-          <span className="truncate"><span className="font-normal text-soft">{repo.owner}/</span>{repo.name}</span>
-          {!repo.isPublic && <Lock className="size-3.5 shrink-0 text-dim" aria-label="Private" />}
-        </Link>
-        {repo.description && <p className="mt-1 truncate text-sm text-soft">{repo.description}</p>}
-        <p className="mt-1 text-xs text-dim">{state}</p>
+    <>
+      {repo.language && <span className="flex items-center gap-1.5 text-soft"><span aria-hidden className="size-2.5 rounded-full" style={{ background: LANGUAGE_COLORS[repo.language] ?? "#6d727c" }} />{languageName(repo.language)}</span>}
+      <span>{plural(repo.files, "file")}</span>
+      {repo.indexedAt && <span className="ml-auto">{timeAgo(repo.indexedAt)}</span>}
+    </>
+  );
+}
+
+function RepoTile({ repo, index }: { repo: RepoCard; index: number }) {
+  return (
+    <li className="card card-link group relative flex animate-rise flex-col p-5" style={{ animationDelay: `${Math.min(index, 8) * 40}ms` }}>
+      <div className="flex gap-3.5">
+        <OwnerAvatar owner={repo.owner} />
+        <div className="min-w-0 flex-1">
+          <Link href={`/repo/${repo.id}`} className="block after:absolute after:inset-0 after:rounded-xl"><span className="flex items-center gap-2 font-semibold"><span className="truncate">{repo.name}</span>{!repo.isPublic && <Lock className="size-3.5 shrink-0 text-dim" aria-label="Private" />}</span></Link>
+          <p className="truncate text-sm text-dim">{repo.owner}</p>
+        </div>
+        <div className="relative z-10 -mt-1.5 -mr-1.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100"><RemoveButton repo={repo} /></div>
       </div>
-      <div className="relative z-10"><RemoveButton repo={repo} /></div>
+      <p className="mt-3.5 line-clamp-2 min-h-12 text-sm leading-6 text-soft">{repo.description || "No description on GitHub."}</p>
+      <div className="mt-4 flex items-center gap-4 border-t border-line pt-3.5 text-xs text-dim"><State repo={repo} /></div>
     </li>
   );
 }
 
 function Welcome() {
   const add = useAddRepository();
+  const busy = add.isPending || add.isSuccess;
   return (
-    <div className="mx-auto max-w-3xl px-5 pt-14 pb-16 md:pt-24">
-      <h1 className="text-3xl font-semibold tracking-tight text-balance md:text-[40px] md:leading-[1.15]">Understand any GitHub repository</h1>
-      <p className="mt-3.5 mb-8 max-w-xl leading-7 text-soft">Paste a link. In a few seconds you see what it does and where to start reading, and you can ask questions about the code.</p>
-      <AddRepository />
+    <div className="relative">
+      <div aria-hidden className="dots pointer-events-none absolute inset-x-0 top-0 h-[420px]" />
+      <div className="relative mx-auto max-w-6xl px-5 pt-12 pb-16 md:px-6 md:pt-20">
+        <div className="grid items-center gap-12 lg:grid-cols-[minmax(0,1fr)_440px] lg:gap-14">
+          <div className="min-w-0 animate-rise">
+            <h1 className="text-4xl font-semibold tracking-tight text-balance md:text-[52px] md:leading-[1.08]">Understand any GitHub repository</h1>
+            <p className="mt-5 mb-8 max-w-xl text-[17px] leading-8 text-soft">Paste a link. In a few seconds you see what it does and where to start reading, and you can ask questions about the code.</p>
+            <AddRepository />
+          </div>
+          <div className="min-w-0"><ProductPreview /></div>
+        </div>
 
-      <h2 className="mt-12 mb-3 text-sm font-semibold">Or try one of these</h2>
-      <ul className="grid gap-2.5 sm:grid-cols-3">
-        {EXAMPLES.map(([name, about]) => (
-          <li key={name}>
-            <button type="button" disabled={add.isPending || add.isSuccess} onClick={() => add.mutate({ url: name })} className="h-full w-full rounded-lg border border-line bg-panel px-4 py-3.5 text-left hover:border-line-strong disabled:opacity-60">
-              <span className="block truncate text-sm font-medium">{name}</span><span className="mt-1 block text-xs leading-5 text-dim">{about}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {add.isError && <div className="mt-4"><Notice>{add.error.message}</Notice></div>}
+        <section className="mt-16">
+          <h2 className="mb-4 text-sm font-semibold">Or try one of these</h2>
+          <ul className="grid gap-3 sm:grid-cols-3">
+            {EXAMPLES.map(([name, about]) => (
+              <li key={name}>
+                <button type="button" disabled={busy} onClick={() => add.mutate({ url: name })} className="card card-link flex h-full w-full items-center gap-3.5 p-4 text-left disabled:opacity-60">
+                  <OwnerAvatar owner={name.split("/")[0]} />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}</span><span className="mt-0.5 block text-xs leading-5 text-dim">{about}</span></span>
+                  {busy && add.variables?.url === name && <Loader2 className="size-4 animate-spin text-brand" />}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {add.isError && <div className="mt-4"><Notice>{add.error.message}</Notice></div>}
+        </section>
 
-      <h2 className="mt-16 mb-5 text-sm font-semibold">What happens next</h2>
-      <ol className="grid gap-7 sm:grid-cols-3">
-        {STEPS.map(([title, text], i) => (
-          <li key={title} className="border-t border-line-strong pt-4"><p className="text-sm font-medium"><span className="mr-2 text-brand tabular-nums">{i + 1}</span>{title}</p><p className="mt-1.5 text-sm leading-6 text-soft">{text}</p></li>
-        ))}
-      </ol>
+        <section className="mt-16">
+          <h2 className="mb-6 text-sm font-semibold">What happens next</h2>
+          <ol className="grid gap-8 sm:grid-cols-3">
+            {STEPS.map(([title, text, Icon], i) => (
+              <li key={title} className="border-t border-line-strong pt-5"><Icon className="size-5 text-brand" /><p className="mt-3.5 font-medium">{i + 1}. {title}</p><p className="mt-1.5 text-sm leading-6 text-soft">{text}</p></li>
+            ))}
+          </ol>
+        </section>
+      </div>
     </div>
   );
 }
 
 export default function HomePage() {
   const { data: repos, error, refetch } = useRepos();
-  if (error) return <Message title="Your repositories could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
-  if (!repos) return <div className="mx-auto max-w-3xl space-y-4 px-5 pt-14" role="status" aria-label="Loading"><Skeleton className="h-9 w-64" /><Skeleton className="h-12" /><Skeleton className="h-64" /></div>;
+  if (error) return <Message icon={CloudOff} title="Your repositories could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
+  if (!repos) return <HomeSkeleton />;
   if (!repos.length) return <Welcome />;
   return (
-    <div className="mx-auto max-w-3xl px-5 py-10 md:py-14">
-      <h1 className="text-2xl font-semibold tracking-tight">Your repositories</h1>
-      <p className="mt-2 mb-6 text-soft">Open one, or paste a GitHub link to add another.</p>
+    <div className="mx-auto max-w-5xl px-5 py-10 md:py-14">
+      <h1 className="text-[28px] font-semibold tracking-tight">Your repositories</h1>
+      <p className="mt-1.5 mb-7 text-soft">Open one, or paste a GitHub link to add another.</p>
       <AddRepository />
-      <ul className="mt-9 divide-y divide-line overflow-hidden rounded-lg border border-line bg-panel">{repos.map((r) => <RepoRow key={r.id} repo={r} />)}</ul>
+      <ul className="mt-9 grid gap-4 sm:grid-cols-2">{repos.map((r, i) => <RepoTile key={r.id} repo={r} index={i} />)}</ul>
     </div>
   );
 }

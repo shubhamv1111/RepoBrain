@@ -6,8 +6,8 @@ import { CopyButton } from "@/components/CodeView";
 import { Dialog, IconButton, Skeleton } from "@/components/ui";
 
 const THEME = {
-  background: "#151619", primaryColor: "#1c1e22", primaryBorderColor: "#4a4e57", primaryTextColor: "#ededef",
-  lineColor: "#7f838c", secondaryColor: "#1c1e22", tertiaryColor: "#151619", edgeLabelBackground: "#151619", fontSize: "14px",
+  background: "#131518", primaryColor: "#1c1e22", primaryBorderColor: "#4a4e57", primaryTextColor: "#ededef",
+  lineColor: "#7f838c", secondaryColor: "#1c1e22", tertiaryColor: "#131518", edgeLabelBackground: "#131518", fontSize: "14px",
 };
 
 export default function Diagram({ code }: { code: string }) {
@@ -27,7 +27,7 @@ export default function Diagram({ code }: { code: string }) {
     return () => { live = false; };
   }, [code, id]);
 
-  if (result?.code !== code) return <Skeleton className="h-72" />;
+  if (result?.code !== code) return <Skeleton className="h-72 rounded-lg" />;
   if (!result.svg) {
     return (
       <div>

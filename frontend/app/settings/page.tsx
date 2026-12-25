@@ -1,15 +1,19 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Asterisk, CircleDashed, CloudOff, Gem, Zap, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import ProviderForm from "@/components/settings/ProviderForm";
 import { SignInButton } from "@/components/shell/Account";
-import { Button, inputClass, Message, Notice, Skeleton } from "@/components/ui";
+import { Button, inputClass, Message, Notice } from "@/components/ui";
+import { SettingsSkeleton } from "@/components/ui/skeletons";
 import { api } from "@/lib/api";
 import { setGuestLLM, useGuestLLM } from "@/lib/guest-llm";
 import { useLLMSettings } from "@/lib/queries";
 import type { LLMSettings, ProviderId } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+const ICONS: Record<ProviderId, LucideIcon> = { default: Zap, gemini: Gem, openai: CircleDashed, anthropic: Asterisk };
 
 function BuiltIn({ settings, model, active }: { settings: LLMSettings; model: string; active: boolean }) {
   const queryClient = useQueryClient();
@@ -48,16 +52,22 @@ function ModelSettings({ settings }: { settings: LLMSettings }) {
   const options = [{ id: "default" as const, label: "Built-in AI", note: "Free, no key needed" }, ...settings.providers];
 
   return (
-    <div className="grid overflow-hidden rounded-lg border border-line bg-panel md:grid-cols-[230px_minmax(0,1fr)]">
-      <div role="tablist" aria-label="AI provider" aria-orientation="vertical" className="border-b border-line p-2 md:border-r md:border-b-0">
-        {options.map((o) => (
-          <button key={o.id} role="tab" id={`tab-${o.id}`} aria-selected={tab === o.id} aria-controls="provider-panel" onClick={() => setTab(o.id)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left", tab === o.id ? "bg-raised" : "hover:bg-raised/50")}>
-            <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{o.label}</span><span className="block text-xs text-dim">{o.note}</span></span>
-            {active === o.id && <span className="rounded bg-ok/12 px-1.5 py-0.5 text-[11px] font-medium text-ok">In use</span>}
-          </button>
-        ))}
+    <div className="space-y-5">
+      <div role="tablist" aria-label="AI provider" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {options.map((o) => {
+          const Icon = ICONS[o.id];
+          return (
+            <button key={o.id} role="tab" id={`tab-${o.id}`} aria-selected={tab === o.id} aria-controls="provider-panel" onClick={() => setTab(o.id)} className={cn("card flex flex-col items-start p-4 text-left transition-colors", tab === o.id ? "border-brand/70! bg-raised/60" : "hover:border-line-strong")}>
+              <span className="flex w-full items-center justify-between">
+                <span className={cn("flex size-9 items-center justify-center rounded-lg", tab === o.id ? "bg-brand/15 text-brand" : "bg-raised text-soft")}><Icon className="size-4.5" /></span>
+                {active === o.id && <span className="flex items-center gap-1.5 rounded-full bg-ok/12 px-2 py-0.5 text-[11px] font-medium text-ok"><span className="size-1.5 rounded-full bg-ok" />In use</span>}
+              </span>
+              <span className="mt-3.5 text-sm font-semibold">{o.label}</span><span className="mt-0.5 text-xs text-dim">{o.note}</span>
+            </button>
+          );
+        })}
       </div>
-      <div role="tabpanel" id="provider-panel" aria-labelledby={`tab-${tab}`} className="p-5 md:p-6">
+      <div role="tabpanel" id="provider-panel" aria-labelledby={`tab-${tab}`} key={tab} className="card animate-appear p-5 md:p-7">
         {provider
           ? <ProviderForm key={provider.id} provider={provider} signedIn={settings.signedIn} active={active === provider.id} />
           : <BuiltIn settings={settings} active={active === "default"} model={choice?.provider === "default" && choice.model ? choice.model : settings.default.model} />}
@@ -68,15 +78,15 @@ function ModelSettings({ settings }: { settings: LLMSettings }) {
 
 export default function SettingsPage() {
   const { data, error, refetch } = useLLMSettings();
-  if (error) return <Message title="Settings could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
+  if (error) return <Message icon={CloudOff} title="Settings could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
   return (
     <div className="mx-auto max-w-4xl px-5 py-10 md:py-14">
-      <h1 className="text-2xl font-semibold tracking-tight">AI model</h1>
+      <h1 className="text-[28px] font-semibold tracking-tight">AI model</h1>
       <p className="mt-2 mb-7 max-w-2xl leading-7 text-soft">Choose who writes summaries and answers your questions: the built-in AI, or your own OpenAI, Claude or Gemini account.</p>
-      {!data ? <Skeleton className="h-96" /> : (
+      {!data ? <SettingsSkeleton /> : (
         <>
           {!data.signedIn && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-5 py-3.5">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 card">
               <p className="text-sm text-soft">Sign in to save your key and use it on every device.</p><SignInButton />
             </div>
           )}

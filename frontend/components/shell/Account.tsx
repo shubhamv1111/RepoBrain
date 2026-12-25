@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Github, Library, LogOut, Menu as MenuIcon, Settings } from "lucide-react";
+import { BookOpen, Github, KeyRound, Library, Lock, LogOut, Menu as MenuIcon, MonitorSmartphone, Settings, type LucideIcon } from "lucide-react";
 import { signIn, signOut } from "next-auth/react";
 import Link from "next/link";
 import { useState } from "react";
@@ -19,6 +19,12 @@ function GoogleMark() {
   );
 }
 
+const BENEFITS: [LucideIcon, string][] = [
+  [MonitorSmartphone, "Your repositories and conversations, on every device. What you have added so far moves with you."],
+  [KeyRound, "Save your own OpenAI, Claude or Gemini key, encrypted."],
+  [Lock, "Add private repositories that only you can open."],
+];
+
 export function SignInButton({ variant = "secondary", className }: { variant?: "primary" | "secondary"; className?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -33,10 +39,9 @@ export function SignInButton({ variant = "secondary", className }: { variant?: "
     <>
       <Button variant={variant} className={className} onClick={() => setOpen(true)}>Sign in</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Sign in to RepoBrain">
-        <p className="mb-5 text-sm leading-6 text-soft">
-          Your repositories and conversations move to your account, so you find them on every device. You can also
-          save an API key and add private repositories.
-        </p>
+        <ul className="mb-6 space-y-3.5">
+          {BENEFITS.map(([Icon, text]) => <li key={text} className="flex gap-3 text-sm leading-6 text-soft"><Icon className="mt-1 size-4 shrink-0 text-brand" />{text}</li>)}
+        </ul>
         <div className="grid gap-2.5">
           <Button className="h-11" busy={busy === "github"} disabled={!!busy} onClick={() => start("github")}>
             {busy !== "github" && <Github className="size-4" />} Continue with GitHub

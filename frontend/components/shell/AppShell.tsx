@@ -4,7 +4,9 @@ import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useServerDown } from "@/lib/connection";
+import Toaster from "@/components/ui/Toaster";
 import Account from "./Account";
+import CommandMenu from "./CommandMenu";
 import Logo from "./Logo";
 import RepoSwitcher from "./RepoSwitcher";
 
@@ -20,7 +22,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <Logo className="size-6" /><span className={repoId ? "hidden md:inline" : undefined}>RepoBrain</span>
         </Link>
         {repoId && <><span aria-hidden className="ml-1.5 text-lg font-light text-line-strong">/</span><RepoSwitcher repoId={repoId} /></>}
-        <div className="ml-auto shrink-0"><Account /></div>
+        <div className="ml-auto flex shrink-0 items-center gap-2.5"><CommandMenu repoId={repoId} /><Account /></div>
       </header>
       {serverDown && (
         <p role="status" className="flex shrink-0 items-center justify-center gap-2.5 border-b border-line bg-raised px-4 py-2 text-sm text-soft">
@@ -28,6 +30,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </p>
       )}
       <main id="main" className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
+      <Toaster />
     </div>
   );
 }

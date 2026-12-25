@@ -44,7 +44,7 @@ export default function FileTree({ files, selected, onSelect }: { files: FileEnt
           onClick={() => (node.children ? setToggled((t) => ({ ...t, [node.path]: !open })) : onSelect(node.path))}
           aria-expanded={node.children ? open : undefined}
           aria-current={node.path === selected ? "true" : undefined}
-          className={cn("flex h-7 w-full items-center gap-1.5 rounded pr-2 text-left text-[13px]", node.path === selected ? "bg-raised text-fg" : "text-soft hover:bg-raised/60 hover:text-fg")}
+          className={cn("flex h-7.5 w-full items-center gap-1.5 rounded-lg pr-2 text-left text-[13px]", node.path === selected ? "bg-raised text-fg" : "text-soft hover:bg-raised/60 hover:text-fg")}
           style={{ paddingLeft: 6 + depth * 14 }}
         >
           <ChevronRight className={cn("size-3.5 shrink-0 text-dim transition-transform", open && "rotate-90", !node.children && "invisible")} />
@@ -62,7 +62,7 @@ export default function FileTree({ files, selected, onSelect }: { files: FileEnt
     <div className="flex h-full min-h-0 flex-col">
       <div className="relative p-2.5">
         <Search className="pointer-events-none absolute top-1/2 left-5 size-3.5 -translate-y-1/2 text-dim" />
-        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a file" aria-label="Find a file" className={cn(inputClass, "h-8 pl-8 text-[13px]")} />
+        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a file" aria-label="Find a file" className={cn(inputClass, "h-9 pl-9 text-[13px]")} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         {!words.length ? <ul>{tree.map((n) => row(n, 0))}</ul> : (

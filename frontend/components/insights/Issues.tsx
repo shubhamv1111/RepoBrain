@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Panel } from "@/components/ui";
@@ -31,7 +31,7 @@ export default function Issues({ repoId, issues: { counts, items } }: { repoId: 
   );
   return (
     <Panel title="What the checks found" aside={items.length > 0 && filters}>
-      {!items.length && <p className="p-5 text-sm text-soft">The automatic checks found nothing to flag.</p>}
+      {!items.length && <div className="flex flex-col items-center px-5 py-12 text-center"><span className="flex size-11 items-center justify-center rounded-full bg-ok/12"><CircleCheck className="size-5 text-ok" /></span><p className="mt-4 font-medium">Nothing to flag</p><p className="mt-1 text-sm text-soft">The automatic checks found no known problem patterns.</p></div>}
       <div className="divide-y divide-line">
         {[...groups].map(([rule, found]) => (
           <details key={rule} className="group">

@@ -23,7 +23,7 @@ from services.ingestion.cloner import NOT_CODE, CloneError, cleanup_clone, clone
 from services.ingestion.parser import count_symbols, parse_files
 from services.llm.client import LLMError, ResolvedLLM
 from services.search import semantic
-from services.search.retriever import load_files
+from services.search.retriever import load_files, remember
 
 log = logging.getLogger("repobrain.pipeline")
 
@@ -138,6 +138,7 @@ async def _index(repo_id: str, owner: str, name: str, token: str | None, llm: Re
         if clone_dir:
             await asyncio.to_thread(cleanup_clone, clone_dir)
 
+    await remember(repo_id, version, chunks)
     if llm:
         repo = await db.repos.find_one({"_id": ObjectId(repo_id)}, {"name": 1, "description": 1, "version": 1})
         _spawn(_describe(repo_id, repo, llm, files, imports))

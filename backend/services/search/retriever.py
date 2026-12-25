@@ -30,16 +30,16 @@ async def _load(repo_id: str, version: str) -> tuple[list[dict], KeywordIndex]:
     key = (repo_id, version)
     if key not in _cache:
         files = await load_files(repo_id)
-
-        def build():
-            chunks = parse_files(files)
-            return chunks, KeywordIndex(chunks)
-
-        _cache[key] = await asyncio.to_thread(build)
-        while len(_cache) > _CACHE_SIZE:
-            _cache.popitem(last=False)
+        await remember(repo_id, version, await asyncio.to_thread(parse_files, files))
     _cache.move_to_end(key)
     return _cache[key]
+
+
+async def remember(repo_id: str, version: str, chunks: list[dict]) -> None:
+    """Keep a repository's index in memory, so the next question does not have to load it."""
+    _cache[(repo_id, version)] = (chunks, await asyncio.to_thread(KeywordIndex, chunks))
+    while len(_cache) > _CACHE_SIZE:
+        _cache.popitem(last=False)
 
 
 async def retrieve(repo_id: str, version: str, query: str, limit: int = 8) -> list[dict]:

@@ -2,6 +2,8 @@
 
 import { Check, ChevronsUpDown, Lock, Plus } from "lucide-react";
 import Link from "next/link";
+import { Skeleton } from "@/components/ui";
+import OwnerAvatar from "@/components/ui/OwnerAvatar";
 import Menu, { menuItem } from "@/components/ui/Menu";
 import { useRepo, useRepos } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -16,7 +18,8 @@ export default function RepoSwitcher({ repoId }: { repoId: string }) {
       panelClassName="left-0 w-72 max-w-[calc(100vw-5rem)]"
       trigger={
         <>
-          <span className="truncate"><span className="hidden text-soft sm:inline">{repo ? `${repo.owner}/` : ""}</span><span className="font-semibold">{repo?.name ?? "Repository"}</span></span>
+          {repo && <OwnerAvatar key={repo.owner} owner={repo.owner} className="hidden size-6 rounded-md sm:block" />}
+          {!repo ? <Skeleton className="h-4 w-32" /> : <span className="truncate"><span className="hidden text-soft sm:inline">{repo.owner}/</span><span className="font-semibold">{repo.name}</span></span>}
           {repo?.isPublic === false && <Lock className="size-3.5 shrink-0 text-dim" aria-label="Private" />}
           <ChevronsUpDown className="size-3.5 shrink-0 text-dim" />
         </>

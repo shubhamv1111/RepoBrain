@@ -26,11 +26,11 @@ export default function Menu({ label, trigger, children, className, panelClassNa
 
   return (
     <div ref={root} className="relative min-w-0">
-      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className={cn("flex h-9 max-w-full items-center gap-2 rounded-md px-2 text-sm hover:bg-raised", open && "bg-raised", className)}>
+      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className={cn("flex h-9 max-w-full items-center gap-2 rounded-lg px-2 text-sm hover:bg-raised", open && "bg-raised", className)}>
         {trigger}
       </button>
       {open && (
-        <div onClick={(e) => { if ((e.target as Element).closest("a, [data-close]")) setOpen(false); }} className={cn("absolute top-full z-50 mt-1.5 animate-appear rounded-lg border border-line-strong bg-panel p-1.5 shadow-2xl", panelClassName)}>
+        <div onClick={(e) => { if ((e.target as Element).closest("a, [data-close]")) setOpen(false); }} className={cn("absolute top-full z-50 mt-1.5 animate-appear rounded-xl border border-line-strong bg-panel p-1.5 shadow-2xl", panelClassName)}>
           {children}
         </div>
       )}
@@ -38,4 +38,4 @@ export default function Menu({ label, trigger, children, className, panelClassNa
   );
 }
 
-export const menuItem = "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-soft hover:bg-raised hover:text-fg";
+export const menuItem = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-soft hover:bg-raised hover:text-fg";

@@ -6,8 +6,9 @@ export const useMe = () => useQuery({ queryKey: ["me"], queryFn: getMe, staleTim
 
 export const useRepos = () => useQuery({ queryKey: ["repos"], queryFn: api.repos });
 
-export const useRepo = (repoId: string) =>
+export const useRepo = (repoId: string, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ["repo", repoId],
     queryFn: () => api.overview(repoId),
     // The summary is written after the repository opens.

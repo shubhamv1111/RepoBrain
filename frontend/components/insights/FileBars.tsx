@@ -11,9 +11,9 @@ export default function FileBars({ repoId, title, note, unit, files, empty }: { 
       <ul className="p-3">
         {files.map((f) => (
           <li key={f.filePath}>
-            <Link href={codeHref(repoId, { path: f.filePath })} title={f.filePath} className="block rounded px-2 py-1.5 hover:bg-raised">
+            <Link href={codeHref(repoId, { path: f.filePath })} title={f.filePath} className="block rounded-lg px-2.5 py-2 transition-colors hover:bg-raised/70">
               <span className="flex justify-between gap-4 text-[13px]"><span className="truncate font-mono">{fileName(f.filePath)}</span><span className="shrink-0 text-dim tabular-nums">{f.value.toLocaleString("en")} {f.value === 1 ? unit : `${unit}s`}</span></span>
-              <span className="mt-1.5 block h-1 rounded-full bg-line" aria-hidden><span className="block h-full rounded-full bg-soft/60" style={{ width: `${(f.value / max) * 100}%` }} /></span>
+              <span className="mt-2 block h-1.5 rounded-full bg-raised" aria-hidden><span className="block h-full rounded-full bg-brand/70" style={{ width: `${(f.value / max) * 100}%` }} /></span>
             </Link>
           </li>
         ))}

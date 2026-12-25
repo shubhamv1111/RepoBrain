@@ -118,7 +118,7 @@ def _split_class(block: Block, methods: list[tuple[int, str]]) -> list[Block]:
 
 
 def count_symbols(content: str, language: str) -> int:
-    """Count functions and classes, including Python methods."""
+    """Count functions, classes and their methods."""
     if language == "python":
         try:
             nodes = ast.walk(ast.parse(content))
@@ -126,7 +126,9 @@ def count_symbols(content: str, language: str) -> int:
             return 0
         return sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in nodes)
     if language in ("javascript", "typescript"):
-        return len(_js_blocks(content.split("\n")))
+        lines = content.split("\n")
+        blocks = _js_blocks(lines)
+        return len(blocks) + sum(len(_js_methods(lines, b)) for b in blocks if b.kind == "class")
     return 0
 
 

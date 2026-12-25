@@ -7,16 +7,16 @@
 
 @theme {
   /* Surfaces, from the page up */
-  --color-page: #0f1012;
-  --color-panel: #151619;
-  --color-raised: #1c1e22;
-  --color-line: #27292e;
+  --color-page: #0b0c0e;
+  --color-panel: #131518;
+  --color-raised: #1c1f24;
+  --color-line: #24272d;
   --color-line-strong: #3a3d44;
 
   /* Text */
   --color-fg: #ededef;
   --color-soft: #a9acb4;
-  --color-dim: #7f838c;
+  --color-dim: #868b95;
 
   /* Brand, used for primary actions and the current place only */
   --color-brand: #f47b2a;
@@ -31,6 +31,15 @@
   @keyframes appear {
     from { opacity: 0; transform: translateY(4px); }
   }
+  --animate-rise: rise 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px); }
+  }
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  @keyframes shimmer {
+    from { background-position: 150% 0; }
+    to { background-position: -50% 0; }
+  }
 }
 
 @layer base {
@@ -40,9 +49,25 @@
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
   * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
   dialog { margin: auto; }
-  dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+  dialog::backdrop { background: rgb(0 0 0 / 0.65); backdrop-filter: blur(3px); }
+  ::selection { background: rgb(244 123 42 / 0.35); }
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@layer components {
+  /* A surface with a faint light edge on top, so it reads as raised */
+  .card {
+    @apply rounded-xl border border-line bg-panel;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 2px rgb(0 0 0 / 0.3);
+  }
+  .card-link { @apply transition-[border-color,background-color,translate] duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-raised/60; }
+  /* Quiet dots behind the first screen, fading out downwards */
+  .dots {
+    background-image: radial-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: linear-gradient(black, transparent);
   }
 }
 

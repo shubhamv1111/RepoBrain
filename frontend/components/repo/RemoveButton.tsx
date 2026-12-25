@@ -5,6 +5,7 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button, Dialog, IconButton, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
+import { toast } from "@/lib/toast";
 import type { RepoCard } from "@/lib/types";
 
 /** Take a repository out of the library, after saying exactly what is lost. */
@@ -15,6 +16,7 @@ export default function RemoveButton({ repo }: { repo: RepoCard }) {
     mutationFn: () => api.removeRepo(repo.id),
     onSuccess: () => {
       setOpen(false);
+      toast(`${repo.name} was removed`);
       queryClient.removeQueries({ queryKey: ["repo", repo.id] });
       queryClient.removeQueries({ queryKey: ["sessions", repo.id] });
       return queryClient.invalidateQueries({ queryKey: ["repos"] });

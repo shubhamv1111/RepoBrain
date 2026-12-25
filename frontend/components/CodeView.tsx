@@ -1,8 +1,9 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FileCode2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IconButton, Notice, Skeleton } from "@/components/ui";
+import { IconButton, Notice } from "@/components/ui";
+import { CodeLinesSkeleton } from "@/components/ui/skeletons";
 import { useFile } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,7 @@ export default function CodeView({ repoId, path, start, end, actions, context }:
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
+        <FileCode2 className="size-4 shrink-0 text-dim" />
         <p className="min-w-0 flex-1 truncate font-mono text-[13px]" title={path}><span className="text-dim">{folder}</span>{path.slice(folder.length)}</p>
         {data && <span className="hidden text-xs text-dim sm:block">{data.lines} lines</span>}
         {data && <CopyButton text={data.content} label="Copy file" />}
@@ -57,7 +59,7 @@ export default function CodeView({ repoId, path, start, end, actions, context }:
       {error ? (
         <div className="p-4"><Notice>{error.message}</Notice></div>
       ) : !data ? (
-        <div className="space-y-2.5 p-4">{[60, 85, 40, 70, 55].map((w) => <div key={w} style={{ width: `${w}%` }}><Skeleton className="h-4" /></div>)}</div>
+        <div role="status" aria-label="Loading the file"><CodeLinesSkeleton /></div>
       ) : (
         <div ref={scroller} className="min-h-0 flex-1 overflow-auto" tabIndex={0} aria-label={`Contents of ${path}`}>
           <div className="relative flex min-w-max" style={{ lineHeight: `${LINE}px` }}>

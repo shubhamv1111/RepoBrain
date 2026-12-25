@@ -81,3 +81,4 @@ def test_long_classes_split_by_method():
         assert "help" in chunks[-2]["content"].split("\n")[0 if language == "python" else 1]
         for before, after in zip(chunks, chunks[1:]):
             assert after["startLine"] == before["endLine"] + 1
+    assert count_symbols(js, "javascript") == count_symbols(py, "python") == 4

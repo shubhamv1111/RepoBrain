@@ -28,7 +28,7 @@ const SECTIONS = [
 export default function DocsPage() {
   return (
     <div className="mx-auto max-w-3xl px-5 py-10 md:py-14">
-      <h1 className="text-2xl font-semibold tracking-tight">How it works</h1>
+      <h1 className="text-[28px] font-semibold tracking-tight">How it works</h1>
       <p className="mt-2 leading-7 text-soft">What RepoBrain does with a repository, and how to get good answers from it.</p>
       {SECTIONS.map((section) => (
         <section key={section.title} className="mt-11">
