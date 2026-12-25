@@ -1,99 +1,80 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
 @theme {
-  --color-primary: #f97316;
-  --color-background-dark: #09090b;
-  --color-sidebar-dark: #0f0f12;
-  --color-border-dark: #1e1e26;
-  --color-card-dark: #111116;
-  
-  --animate-spin-slow: spin 3s linear infinite;
+  /* Surfaces, from the page up */
+  --color-page: #0f1012;
+  --color-panel: #151619;
+  --color-raised: #1c1e22;
+  --color-line: #27292e;
+  --color-line-strong: #3a3d44;
+
+  /* Text */
+  --color-fg: #ededef;
+  --color-soft: #a9acb4;
+  --color-dim: #7f838c;
+
+  /* Brand, used for primary actions and the current place only */
+  --color-brand: #f47b2a;
+  --color-brand-hover: #ff8d40;
+
+  /* Meaning */
+  --color-ok: #4cb782;
+  --color-warn: #dfb13c;
+  --color-bad: #ee6a5f;
+
+  --animate-appear: appear 0.18s ease-out;
+  @keyframes appear {
+    from { opacity: 0; transform: translateY(4px); }
+  }
 }
 
-/* ── Legacy --rb-* variable aliases for inner pages ───────── */
-:root {
-  /* Colors matching the new design system */
-  --rb-bg-primary: #09090b;
-  --rb-bg-card: #111116;
-  --rb-bg-nav: #0f0f12;
-  --rb-bg-hover: rgba(249, 115, 22, 0.08);
-  --rb-bg-nav-hover: rgba(255,255,255,0.04);
-  --rb-border: #1e1e26;
-  --rb-text-primary: #f1f5f9;
-  --rb-text-secondary: #94a3b8;
-  --rb-text-muted: #64748b;
-  --rb-blue: #3b82f6;
-  --rb-green: #22c55e;
-  --rb-orange: #f97316;
-  --rb-purple: #a78bfa;
-  --rb-red: #f87171;
-  --rb-yellow: #fbbf24;
-  --rb-font-mono: 'JetBrains Mono', 'Fira Code', monospace;
-  --rb-navbar-height: 64px;
-  --rb-text-dim: #374151;
-  --rb-border-divider: #1e1e26;
-  --rb-amber: #f59e0b;
-  --rb-bg-input: #0f0f12;
-  --rb-border-input: #2a2a35;
+@layer base {
+  html { color-scheme: dark; }
+  body { @apply bg-page text-fg antialiased; }
+  button:not(:disabled), select, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+  dialog { margin: auto; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
 }
 
-:root {
-  --background: #ffffff;
-  --foreground: #09090b;
-}
+/* Text written by the AI */
+.prose-rb { @apply text-[15px] leading-7 text-fg/90 break-words; }
+.prose-rb > :first-child { margin-top: 0; }
+.prose-rb > :last-child { margin-bottom: 0; }
+.prose-rb p, .prose-rb ul, .prose-rb ol, .prose-rb table { margin-block: 0.75em; }
+.prose-rb ul { list-style: disc; padding-left: 1.4em; }
+.prose-rb ol { list-style: decimal; padding-left: 1.6em; }
+.prose-rb li { margin-block: 0.3em; }
+.prose-rb li::marker { color: var(--color-dim); }
+.prose-rb :is(h1, h2, h3, h4) { @apply font-semibold text-fg; margin-block: 1.3em 0.5em; }
+.prose-rb a { @apply text-brand underline underline-offset-2; }
+.prose-rb strong { @apply font-semibold text-fg; }
+.prose-rb :not(pre) > code { @apply rounded bg-raised px-1.5 py-0.5 font-mono text-[0.86em]; }
+.prose-rb table { display: block; overflow-x: auto; }
+.prose-rb :is(th, td) { @apply border border-line px-3 py-1.5 text-left; }
 
-.dark {
-  --background: #09090b;
-  --foreground: #f8f7f5;
-}
+/* Code colours */
+.hljs-comment, .hljs-quote { color: #767b86; }
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-name { color: #e2946a; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #97c08a; }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: #d5b36a; }
+.hljs-title, .hljs-section { color: #82b1e0; }
+.hljs-type, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-params, .hljs-property { color: #b9c3d4; }
+.hljs-meta, .hljs-deletion { color: #c78ab0; }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+/* React Flow */
+.react-flow__controls-button {
+  background: var(--color-raised) !important;
+  border-color: var(--color-line) !important;
+  fill: var(--color-soft) !important;
 }
-
-/* ── Scrollbar (dark theme) ─────────────────────────────────── */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #1e1e26;
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #2a2a35;
-}
-
-/* ── Skeleton pulse animation ───────────────────────────────── */
-@keyframes skeleton-pulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 0.8; }
-}
-
-.skeleton {
-  animation: skeleton-pulse 1.5s ease-in-out infinite;
-  background: #1e1e26;
-  border-radius: 4px;
-}
-
-/* ── Cursor blink for streaming ─────────────────────────────── */
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-
-.streaming-cursor::after {
-  content: "▊";
-  animation: blink 1s step-end infinite;
-  color: #3b82f6;
-  margin-left: 2px;
-}
+.react-flow__controls-button:hover { background: var(--color-line) !important; }

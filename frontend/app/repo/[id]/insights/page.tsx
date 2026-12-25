@@ -1,116 +1,40 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import { getRepoInsights } from "@/lib/api";
-import IssuesPanel from "@/components/insights/IssuesPanel";
-import CommitQA from "@/components/insights/CommitQA";
-import HotspotsPanel from "@/components/insights/HotspotsPanel";
-import MermaidDiagram from "@/components/insights/MermaidDiagram";
-import type { InsightsData } from "@/types";
+import { useParams } from "next/navigation";
+import Commits from "@/components/insights/Commits";
+import FileBars from "@/components/insights/FileBars";
+import Issues from "@/components/insights/Issues";
+import { Button, Message, Panel, Skeleton } from "@/components/ui";
+import { useInsights, useRepo } from "@/lib/queries";
 
-const DependencyGraph = dynamic(
-  () => import("@/components/insights/DependencyGraph"),
-  { ssr: false, loading: () => <div className="skeleton h-[380px]" /> }
-);
+const DependencyGraph = dynamic(() => import("@/components/insights/DependencyGraph"), { ssr: false, loading: () => <Skeleton className="m-5 h-[480px]" /> });
 
 export default function InsightsPage() {
-  const params = useParams();
-  const repoId = params.id as string;
+  const { id } = useParams<{ id: string }>();
+  const { data: repo } = useRepo(id);
+  const { data, error, refetch } = useInsights(id);
 
-  const [data, setData] = useState<InsightsData | null>(null);
-  const [loading, setLoading] = useState(true);
+  if (error) return <Message title="Insights could not be loaded" action={<Button onClick={() => refetch()}>Try again</Button>}>{error.message}</Message>;
+  if (!data) return <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-6"><Skeleton className="h-[520px]" /><Skeleton className="h-48" /></div>;
 
-  useEffect(() => {
-    getRepoInsights(repoId)
-      .then((res) => setData(res.data))
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [repoId]);
-
-  if (loading) {
-    return (
-      <div className="p-7 space-y-4">
-        <div className="skeleton h-[380px]" />
-        <div className="grid grid-cols-2 gap-4">
-          <div className="skeleton h-[200px]" />
-          <div className="skeleton h-[200px]" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!data) {
-    return (
-      <div className="flex items-center justify-center h-[60vh]">
-        <p style={{ color: "var(--rb-text-muted)" }}>No insights data available</p>
-      </div>
-    );
-  }
-
+  const { dependencyGraph: graph, hotspots } = data;
+  const mapped = graph.nodes.filter((n) => n.position).length;
   return (
-    <div className="p-7">
-      <div className="flex gap-4" style={{ minHeight: "calc(100vh - 200px)" }}>
-        {/* LEFT — 55% */}
-        <div className="space-y-4" style={{ flex: "0 0 55%" }}>
-          {/* Architecture Diagram */}
-          <div
-            className="p-5 rounded-lg"
-            style={{
-              background: "var(--rb-bg-card)",
-              border: "1px solid var(--rb-border)",
-            }}
-          >
-            <div className="flex items-center gap-2 mb-3">
-              <span className="text-[12px]" style={{ color: "var(--rb-text-secondary)" }}>
-                Architecture
-              </span>
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded"
-                style={{ background: "#1e1432", color: "var(--rb-purple)" }}
-              >
-                AI
-              </span>
-            </div>
-            <MermaidDiagram diagram={data.mermaidDiagram} />
-          </div>
-
-          {/* Dependency Graph */}
-          <div
-            className="rounded-lg overflow-hidden"
-            style={{
-              background: "var(--rb-bg-card)",
-              border: "1px solid var(--rb-border)",
-              height: "380px",
-            }}
-          >
-            <div className="flex items-center gap-2 px-5 pt-4 pb-2">
-              <span className="text-[12px]" style={{ color: "var(--rb-text-secondary)" }}>
-                Dependency Graph
-              </span>
-            </div>
-            <div style={{ height: "calc(100% - 40px)" }}>
-              <DependencyGraph graph={data.dependencyGraph} />
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT — 45% */}
-        <div className="space-y-4" style={{ flex: "0 0 calc(45% - 16px)" }}>
-          {/* Issues */}
-          <IssuesPanel issues={data.issues} />
-
-          {/* Commit Q&A */}
-          <CommitQA repoId={repoId} />
-
-          {/* Hotspots */}
-          <HotspotsPanel
-            largestFiles={data.hotspots.largestFiles}
-            highestChurn={data.hotspots.highestChurn}
-          />
-        </div>
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-6">
+      <Panel
+        title="How files depend on each other"
+        aside={mapped > 0 && <span className="text-xs text-dim">{graph.totalConnected > mapped && `The ${mapped} most connected of ${graph.totalConnected} files. `}Select a file to see what it uses and what uses it.</span>}
+        className="overflow-hidden"
+      >
+        {graph.nodes.length ? <DependencyGraph repoId={id} graph={graph} /> : <p className="p-5 text-sm text-soft">No imports between files were found. The graph supports Python, JavaScript and TypeScript.</p>}
+      </Panel>
+      <Issues repoId={id} issues={data.issues} />
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <FileBars repoId={id} title="Changed most often" note={`Last ${hotspots.commitsAnalysed} commits`} unit="commit" files={hotspots.mostChanged} empty="There is not enough history to compare." />
+        <FileBars repoId={id} title="Largest files" note="Source code only" unit="line" files={hotspots.largestFiles} empty="No source files were found." />
       </div>
+      <Commits repoId={id} repoUrl={repo?.repoUrl ?? ""} commits={data.commits} />
     </div>
   );
 }

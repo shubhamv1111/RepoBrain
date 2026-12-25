@@ -1,35 +1,29 @@
+import "server-only";
 import NextAuth from "next-auth";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+export const { handlers, auth } = NextAuth({
+  trustHost: true,
   providers: [
     GitHub({
-      clientId: process.env.GITHUB_CLIENT_ID!,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET!,
-      authorization: {
-        params: {
-          scope: "read:user user:email repo",
-        },
-      },
+      clientId: process.env.GITHUB_CLIENT_ID,
+      clientSecret: process.env.GITHUB_CLIENT_SECRET,
     }),
     Google({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
     }),
   ],
   callbacks: {
-    async jwt({ token, account }) {
-      if (account) {
-        token.accessToken = account.access_token;
-      }
+    jwt({ token, account }) {
+      // A stable id: what the user saves is stored under it.
+      if (account) token.uid = `${account.provider}:${account.providerAccountId}`;
       return token;
     },
-    async session({ session, token }) {
-      // @ts-expect-error — extending session with accessToken
-      session.accessToken = token.accessToken;
+    session({ session, token }) {
+      session.user.id = (token.uid as string | undefined) ?? "";
       return session;
     },
   },
-  trustHost: true,
 });

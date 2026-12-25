@@ -1,29 +1,22 @@
 "use client";
 
-import { SessionProvider } from "next-auth/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import RecentReposLoader from "@/components/RecentReposLoader";
+import { ApiError } from "@/lib/api";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
-  const [queryClient] = useState(
+  const [client] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 60 * 1000,
+            staleTime: 30_000,
             refetchOnWindowFocus: false,
+            // Only connection problems and server crashes can fix themselves.
+            retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
           },
         },
-      })
+      }),
   );
-
-  return (
-    <SessionProvider>
-      <QueryClientProvider client={queryClient}>
-        <RecentReposLoader />
-        {children}
-      </QueryClientProvider>
-    </SessionProvider>
-  );
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

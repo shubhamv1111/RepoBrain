@@ -1,241 +1,147 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useParams } from "next/navigation";
-import { Send } from "lucide-react";
-import { queryRepo, submitFeedback, getRepoSessions, getSession } from "@/lib/api";
-import { useAppStore, initModelPreference } from "@/lib/store";
-import MessageBubble from "@/components/chat/MessageBubble";
-import SourcesPanel from "@/components/chat/SourcesPanel";
-import SessionSidebar from "@/components/chat/SessionSidebar";
-import SuggestedPrompts from "@/components/chat/SuggestedPrompts";
-import type { Message, Source } from "@/types";
+import { ArrowUp, History, Square, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Answer, { CodeChip } from "@/components/chat/Answer";
+import Sessions from "@/components/chat/Sessions";
+import { useChat } from "@/components/chat/useChat";
+import CodeView, { CopyButton } from "@/components/CodeView";
+import { Button, Dialog, IconButton, Notice } from "@/components/ui";
+import { useActiveModel, useRepo } from "@/lib/queries";
+import type { CodeRef, Message } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
-export default function ChatPage() {
-  const params = useParams();
-  const repoId = params.id as string;
-  const currentRepo = useAppStore((s) => s.currentRepo);
-  const preferredModel = useAppStore((s) => s.preferredModel);
-  const repoName = currentRepo?.name || "repository";
+const SUGGESTIONS = ["Give me a tour of the codebase", "How is the code organised?", "Which files should I read first?", "What changed in the latest commits?"];
 
-  // Hydrate model preference from localStorage on first render
-  useEffect(() => { initModelPreference(); }, []);
+function Reply({ message, streaming, onOpen, onRate }: { message: Message; streaming: boolean; onOpen: (ref: CodeRef) => void; onRate: (id: string, liked: boolean) => void }) {
+  if (message.error) return <Notice>{message.content} {/API key|limit|quota|credit|model/i.test(message.content) && <Link href="/settings" className="font-medium underline underline-offset-2">Open settings</Link>}</Notice>;
+  return (
+    <div>
+      {message.content ? <Answer text={message.content} onOpen={onOpen} /> : <p role="status" className="animate-pulse text-sm text-soft">{message.sources ? "Reading the code it found" : "Searching the code"}</p>}
+      {!streaming && message.content && (
+        <div className="mt-3 flex items-center gap-0.5">
+          <CopyButton text={message.content} label="Copy answer" />
+          <IconButton label="Good answer" aria-pressed={message.feedback === "up"} className={cn(message.feedback === "up" && "text-ok")} onClick={() => onRate(message.id, true)}><ThumbsUp className="size-4" /></IconButton>
+          <IconButton label="Bad answer" aria-pressed={message.feedback === "down"} className={cn(message.feedback === "down" && "text-bad")} onClick={() => onRate(message.id, false)}><ThumbsDown className="size-4" /></IconButton>
+          {!!message.sources?.length && (
+            <details className="group ml-1.5 min-w-0 text-xs text-dim">
+              <summary className="list-none rounded px-1.5 py-1 hover:text-fg">{message.sources.length} places searched</summary>
+              <div className="flex flex-wrap gap-1.5 pt-2">{message.sources.map((s) => <CodeChip key={`${s.filePath}${s.lineStart}`} code={{ path: s.filePath, start: s.lineStart, end: s.lineEnd }} onOpen={onOpen} />)}</div>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [sources, setSources] = useState<Source[]>([]);
+function Chat() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const starter = useSearchParams().get("q");
+  const { data: repo } = useRepo(id);
+  const model = useActiveModel();
+  const { messages, sessionId, busy, send, stop, open, rate } = useChat(id);
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<{ id: string; title: string; updatedAt: string }[]>([]);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [file, setFile] = useState<CodeRef | null>(null);
+  const [showSessions, setShowSessions] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const sentStarter = useRef<string | null>(null);
 
-  // Load sessions
-  useEffect(() => {
-    getRepoSessions(repoId)
-      .then((res) => setSessions(res.data.sessions || []))
-      .catch(() => {});
-  }, [repoId]);
+  const ask = useCallback((question: string) => {
+    if (!question.trim()) return;
+    follow.current = true;
+    setInput("");
+    setLoadError(null);
+    send(question.trim());
+  }, [send]);
 
-  // Auto-scroll
+  // Links like "Explain this file" arrive as ?q=. Ask once, then clean the address.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (!starter || sentStarter.current === starter) return;
+    const timer = setTimeout(() => {
+      sentStarter.current = starter;
+      router.replace(`/repo/${id}/chat`);
+      ask(starter);
+    });
+    return () => clearTimeout(timer);
+  }, [starter, id, router, ask]);
+
+  // Follow the answer, unless the reader has scrolled up.
+  useEffect(() => {
+    if (follow.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages]);
 
-  const handleSend = async (text?: string) => {
-    const query = text || input.trim();
-    if (!query || loading) return;
-
-    setInput("");
-    setLoading(true);
-
-    // Add user message
-    const userMsg: Message = {
-      id: crypto.randomUUID(),
-      role: "user",
-      content: query,
-      citations: [],
-      sources: [],
-      feedback: null,
-      createdAt: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-
-    try {
-      const res = await queryRepo(repoId, query, sessionId || undefined, 5, preferredModel);
-      const data = res.data;
-
-      setSessionId(data.sessionId);
-
-      const aiMsg: Message = {
-        id: data.queryId,
-        role: "assistant",
-        content: data.answer,
-        citations: data.citations || [],
-        sources: data.sources || [],
-        feedback: null,
-        createdAt: new Date().toISOString(),
-      };
-
-      setMessages((prev) => [...prev, aiMsg]);
-      setSources(data.sources || []);
-
-      // Refresh sessions list
-      getRepoSessions(repoId)
-        .then((r) => setSessions(r.data.sessions || []))
-        .catch(() => {});
-    } catch (err) {
-      const errorMsg: Message = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: "Sorry, an error occurred while processing your question.",
-        citations: [],
-        sources: [],
-        feedback: null,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, errorMsg]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleFeedback = async (queryId: string, liked: boolean) => {
-    if (!sessionId) return;
-    try {
-      await submitFeedback(queryId, sessionId, liked);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === queryId ? { ...m, feedback: liked ? "up" : "down" } : m
-        )
-      );
-    } catch {
-      // Ignore feedback errors
-    }
-  };
-
-  const handleLoadSession = async (sid: string) => {
-    try {
-      const res = await getSession(sid);
-      setSessionId(sid);
-      setMessages(res.data.messages || []);
-      const lastAiMsg = [...(res.data.messages || [])].reverse().find((m: Message) => m.role === "assistant");
-      if (lastAiMsg) setSources(lastAiMsg.sources || []);
-    } catch {
-      // Ignore
-    }
-  };
-
-  const handleNewChat = () => {
-    setSessionId(null);
-    setMessages([]);
-    setSources([]);
-    setInput("");
+  const openSession = (sid: string | null) => {
+    setShowSessions(false);
+    setFile(null);
+    setLoadError(null);
+    follow.current = true;
+    open(sid).catch((e: Error) => setLoadError(e.message));
   };
 
   return (
     <div className="flex h-full">
-      {/* LEFT — Sessions */}
-      <div
-        className="flex-shrink-0"
-        style={{ width: "220px", borderRight: "1px solid var(--rb-border)" }}
-      >
-        <SessionSidebar
-          sessions={sessions}
-          activeSessionId={sessionId || undefined}
-          onSelectSession={handleLoadSession}
-          onNewChat={handleNewChat}
-        />
-      </div>
+      <div className="hidden w-60 shrink-0 border-r border-line lg:block"><Sessions repoId={id} activeId={sessionId} onOpen={openSession} /></div>
+      <Dialog open={showSessions} onClose={() => setShowSessions(false)} title="Conversations"><div className="-m-2.5 h-[60vh]"><Sessions repoId={id} activeId={sessionId} onOpen={openSession} /></div></Dialog>
 
-      {/* CENTER — Chat */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Repo pill */}
-        <div className="flex justify-center py-3">
-          <div
-            className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-[12px]"
-            style={{
-              background: "var(--rb-bg-card)",
-              border: "1px solid var(--rb-border)",
-              color: "var(--rb-text-primary)",
-            }}
-          >
-            <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--rb-green)" }} />
-            {repoName}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+          <div className="mx-auto max-w-3xl px-4 py-8 md:px-6">
+            {loadError && <Notice>{loadError}</Notice>}
+            {!messages.length && !loadError && (
+              <div className="pt-6 md:pt-14">
+                <h2 className="text-2xl font-semibold tracking-tight">What do you want to know about {repo?.name}?</h2>
+                <p className="mt-2 text-soft">Answers come from the code and link to the lines they use.</p>
+                <ul className="mt-7 grid gap-2.5 sm:grid-cols-2">
+                  {SUGGESTIONS.map((s) => <li key={s}><button onClick={() => ask(s)} className="h-full w-full rounded-md border border-line bg-panel px-4 py-3 text-left text-sm text-soft hover:border-line-strong hover:text-fg">{s}</button></li>)}
+                </ul>
+              </div>
+            )}
+            <div className="space-y-7" aria-live="polite" aria-busy={busy}>
+              {messages.map((m, i) => m.role === "user"
+                ? <p key={m.id} className="ml-auto w-fit max-w-[85%] rounded-lg bg-raised px-4 py-2.5 text-[15px] leading-7 break-words whitespace-pre-wrap">{m.content}</p>
+                : <Reply key={m.id} message={m} streaming={busy && i === messages.length - 1} onOpen={setFile} onRate={rate} />)}
+            </div>
           </div>
         </div>
 
-        {/* Messages area */}
-        <div className="flex-1 overflow-y-auto px-6 pb-4">
-          {messages.length === 0 ? (
-            <SuggestedPrompts repoName={repoName} onSelect={handleSend} />
-          ) : (
-            <>
-              {messages.map((msg) => (
-                <MessageBubble
-                  key={msg.id}
-                  message={msg}
-                  onFeedback={(liked) => handleFeedback(msg.id, liked)}
-                />
-              ))}
-              {loading && (
-                <div className="flex justify-start mb-4">
-                  <div
-                    className="px-4 py-3 rounded-lg streaming-cursor text-sm"
-                    style={{
-                      background: "var(--rb-bg-card)",
-                      border: "1px solid var(--rb-border)",
-                      color: "#d1d5db",
-                    }}
-                  >
-                    Thinking
-                  </div>
-                </div>
-              )}
-              <div ref={messagesEndRef} />
-            </>
-          )}
-        </div>
-
-        {/* Bottom input */}
-        <div
-          className="flex items-center gap-3 px-4"
-          style={{
-            height: "56px",
-            background: "#0f0f12",
-            borderTop: "1px solid var(--rb-border)",
-          }}
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            placeholder={`Ask anything about ${repoName}...`}
-            disabled={loading}
-            className="flex-1 bg-transparent text-[13px] outline-none"
-            style={{
-              color: "var(--rb-text-primary)",
-            }}
-          />
-          {input.trim() && (
-            <button
-              onClick={() => handleSend()}
-              className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
-              style={{ background: "var(--rb-blue)" }}
-            >
-              <Send size={14} color="#fff" />
-            </button>
-          )}
-        </div>
+        <form className="mx-auto w-full max-w-3xl px-4 pb-4 md:px-6" onSubmit={(e) => { e.preventDefault(); if (!busy) ask(input); }}>
+          <div className="rounded-lg border border-line-strong bg-panel focus-within:border-dim">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) ask(input); } }}
+              rows={1}
+              maxLength={4000}
+              placeholder="Ask about the code"
+              aria-label="Your question"
+              className="field-sizing-content block max-h-48 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 text-[15px] outline-none placeholder:text-dim"
+            />
+            <div className="flex items-center gap-1 p-2">
+              <IconButton label="Conversations" className="lg:hidden" onClick={() => setShowSessions(true)}><History className="size-4" /></IconButton>
+              <Link href="/settings" title="Change the AI model" className="min-w-0 truncate rounded px-2 py-1 text-xs text-dim hover:bg-raised hover:text-fg">{model ?? " "}</Link>
+              {busy
+                ? <Button className="ml-auto h-8 px-3" onClick={stop}><Square className="size-3 fill-current" /> Stop</Button>
+                : <Button type="submit" variant="primary" aria-label="Send" className="ml-auto size-8 px-0" disabled={!input.trim()}><ArrowUp className="size-4" /></Button>}
+            </div>
+          </div>
+        </form>
       </div>
 
-      {/* RIGHT — Sources */}
-      <div
-        className="flex-shrink-0 p-4 overflow-y-auto"
-        style={{ width: "260px", borderLeft: "1px solid var(--rb-border)" }}
-      >
-        <SourcesPanel sources={sources} />
-      </div>
+      {file && (
+        <div className="fixed inset-0 z-20 animate-appear bg-page xl:static xl:z-auto xl:w-[42%] xl:shrink-0 xl:border-l xl:border-line">
+          <CodeView repoId={id} path={file.path} start={file.start} end={file.end} actions={<IconButton label="Close file" onClick={() => setFile(null)}><X className="size-4" /></IconButton>} />
+        </div>
+      )}
     </div>
   );
+}
+
+export default function ChatPage() {
+  return <Suspense><Chat /></Suspense>;
 }
