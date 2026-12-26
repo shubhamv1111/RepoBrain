@@ -6,7 +6,9 @@ export const metadata: Metadata = { title: "How it works" };
 const SECTIONS = [
   { title: "Adding a repository", items: [
     ["Public repositories", "Paste a GitHub link. RepoBrain downloads the code, reads every source file and opens the repository in a few seconds. The written summary follows shortly after."],
-    ["Private repositories", "Sign in and add a GitHub access token with read access. The token is used for that one download and is not stored. Only your account can open the repository."],
+    ["Your own repositories", "Sign in with GitHub, or connect it to your account, and pick one from the list on the home page. Links to other people's repositories work the same way as before."],
+    ["Private repositories", "Allow private access when you connect GitHub. Your access is encrypted, kept only while you are signed in, and used only to list and download. The copy RepoBrain makes opens only for your account. If you prefer, add a single repository with an access token instead."],
+    ["Private code and AI", "The summary and answers are written by the AI chosen in Settings, which receives the parts of the code it needs. Use your own key if private code should only go to a provider you trust."],
     ["Keeping it current", "RepoBrain works on a copy of the code. Use Update at the top of a repository to fetch the latest version."],
   ]},
   { title: "Asking questions", items: [

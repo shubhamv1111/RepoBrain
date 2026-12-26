@@ -13,7 +13,7 @@ Understand any GitHub repository. Paste a link and get a summary, an architectur
 | **Insights** | Which files depend on each other, possible issues with advice, and recent activity |
 | **Settings** | Use the built-in AI, or your own OpenAI, Claude or Gemini key with any model |
 
-It works without an account. Signing in with GitHub or Google keeps your repositories, conversations and API key (encrypted), and lets you add private repositories.
+It works without an account. Signing in with GitHub or Google keeps your repositories, conversations and API key (encrypted), and lets you add private repositories. With GitHub connected, your own repositories are listed on the home page, so you can pick one instead of pasting a link.
 
 ## Run it locally
 

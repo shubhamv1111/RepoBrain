@@ -2,7 +2,7 @@ import { setServerDown } from "./connection";
 import { getGuestLLM } from "./guest-llm";
 import type {
   ChatEvent, CustomProviderId, FileContent, Insights, LLMChoice, LLMSettings, Me, Message, ProviderId,
-  RepoCard, RepoOverview, RepoStatus, SessionItem,
+  GitHubRepos, RepoCard, RepoOverview, RepoStatus, SessionItem,
 } from "./types";
 
 const BASE = `${(process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "")}/api`;
@@ -118,6 +118,7 @@ const id = encodeURIComponent;
 
 export const api = {
   repos: () => request<{ repos: RepoCard[] }>("/repos").then((r) => r.repos),
+  githubRepos: () => request<GitHubRepos>("/github/repos"),
   addRepo: async (repoUrl: string, githubToken?: string) =>
     request<{ repoId: string; alreadyIndexed: boolean }>("/repos", {
       method: "POST", body: { repoUrl, githubToken: githubToken || undefined, llm: await currentLLM() },

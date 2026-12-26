@@ -1,67 +1,12 @@
-"""API tests against a throwaway database on a local MongoDB (skipped if there is none)."""
+"""API tests: identity, saved keys, libraries, conversations and limits."""
 
-import time
 import uuid
 from datetime import datetime, timezone
 
-import httpx
-import jwt
-import pymongo
 import pytest
-import pytest_asyncio
-from cryptography.fernet import Fernet
 
-import config
 from services.ingestion.pipeline import SCHEMA
-
-LOCAL = "mongodb://127.0.0.1:27017"
-SECRET = "test-secret-that-is-long-enough-for-hs256"
-
-
-def _mongo_running():
-    try:
-        pymongo.MongoClient(LOCAL, serverSelectionTimeoutMS=800).admin.command("ping")
-        return True
-    except pymongo.errors.PyMongoError:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _mongo_running(), reason="needs MongoDB on localhost")
-
-
-@pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def api():
-    name = f"repobrain_test_{uuid.uuid4().hex[:8]}"
-    settings = config.Settings(
-        _env_file=None, mongodb_uri=f"{LOCAL}/{name}", encryption_key=Fernet.generate_key().decode(),
-        backend_jwt_secret=SECRET, freemodel_api_key="builtin-key-value", semantic_search=False,
-    )
-    patch = pytest.MonkeyPatch()
-    for module in ("database", "security", "services.llm.client", "routers.settings", "services.search.semantic"):
-        patch.setattr(f"{module}.get_settings", lambda: settings)
-    import database
-    from main import app
-
-    await database.connect_db()
-    await database.prepare_db()
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test/api") as client:
-        yield client
-    await database._client.drop_database(name)
-    await database.close_db()
-    patch.undo()
-
-
-def user(sub="github:1", secret=SECRET, aud="repobrain-api", ttl=60):
-    token = jwt.encode({"sub": sub, "aud": aud, "exp": time.time() + ttl}, secret, "HS256")
-    return {"Authorization": f"Bearer {token}"}
-
-
-async def add_repo(**fields):
-    from database import get_db
-
-    now = datetime.now(timezone.utc)
-    doc = {"owner": "o", "name": uuid.uuid4().hex, "status": "ready", "isPublic": True, "ownerId": None, "createdAt": now, **fields}
-    return str((await get_db().repos.insert_one(doc)).inserted_id)
+from tests.helpers import add_repo, user
 
 
 @pytest.mark.parametrize("bad", [

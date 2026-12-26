@@ -6,6 +6,12 @@ export const useMe = () => useQuery({ queryKey: ["me"], queryFn: getMe, staleTim
 
 export const useRepos = () => useQuery({ queryKey: ["repos"], queryFn: api.repos });
 
+/** The user's own repositories on GitHub, once they have connected it. */
+export function useGitHubRepos() {
+  const me = useMe().data;
+  return useQuery({ queryKey: ["github-repos"], queryFn: api.githubRepos, enabled: !!me?.user?.github, staleTime: 5 * 60_000 });
+}
+
 export const useRepo = (repoId: string, enabled = true) =>
   useQuery({
     enabled,

@@ -52,7 +52,9 @@ To add a provider, add an entry to `services/llm/providers.py`.
 
 Sign-in happens in Next.js (Auth.js). `/api/token` turns the session into a one-hour token signed with `BACKEND_JWT_SECRET`, and the backend verifies it. Visitors without an account get a random id, so their library and conversations are not mixed with anyone else's. When they sign in, `POST /api/library/claim` moves both to the account.
 
-A public repository is indexed once and shared; `savedBy` on it lists whose library it is in. Private repositories and conversations are visible only to their owner; anyone else gets "not found". GitHub tokens for private repositories are used for one clone and never stored.
+A public repository is indexed once and shared; `savedBy` on it lists whose library it is in. Private repositories and conversations are visible only to their owner; anyone else gets "not found". Access tokens typed in for a private repository are used for one clone and never stored.
+
+Signing in with GitHub, or connecting it to a Google account, also gives access to the user's repositories (`GET /api/github/repos`). The GitHub token stays in the session: `frontend/lib/github-token.ts` encrypts it for the backend with a key derived from `BACKEND_JWT_SECRET` and bound to the user, and it travels inside the backend token. The browser only sees the encrypted form, and the database never holds it. Private repositories need GitHub's `repo` scope, which also allows writing, because OAuth apps have no read-only one; users can leave it out. A GitHub App with read-only permission would be the stricter alternative.
 
 ## Data in MongoDB
 
