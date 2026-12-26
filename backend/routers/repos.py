@@ -12,7 +12,7 @@ from database import WORKER, get_db
 from models.requests import LLMChoice, ReindexRequest, RepoCreate
 from routers.common import get_repo, sse
 from security import Identity, get_identity, guest_key
-from services.github_service import RepoUnavailable, fetch_repo_info, parse_repo_url
+from services.github_service import GitHubSignInExpired, RepoUnavailable, fetch_repo_info, list_user_repos, parse_repo_url
 from services.ingestion import pipeline
 from services.llm.client import ResolvedLLM, resolve_llm
 from services.search import semantic
@@ -51,6 +51,20 @@ async def list_repos(identity: Identity = Depends(get_identity)):
     now = datetime.now(timezone.utc)
     docs.sort(key=lambda d: now if d["status"] not in _FINISHED else d.get("indexedAt") or d["_id"].generation_time, reverse=True)
     return {"repos": [_card(d) for d in docs]}
+
+
+@router.get("/github/repos")
+async def list_github_repos(identity: Identity = Depends(get_identity)):
+    """The caller's own repositories on GitHub, to pick one from."""
+    not_connected = {"connected": False, "privateAccess": False, "more": False, "repos": []}
+    if not identity.github_token:
+        return not_connected
+    try:
+        return {"connected": True, **await list_user_repos(identity.github_token)}
+    except GitHubSignInExpired:
+        return not_connected
+    except RepoUnavailable as exc:
+        raise HTTPException(502, str(exc)) from None
 
 
 @router.delete("/repos/{repo_id}", status_code=204)
@@ -97,7 +111,7 @@ async def add_repo(body: RepoCreate, identity: Identity = Depends(get_identity))
         raise HTTPException(401, "Sign in to index private repositories, so that only you can see them.")
     try:
         owner, name = parse_repo_url(body.repoUrl)
-        info = await fetch_repo_info(owner, name, token)
+        info = await fetch_repo_info(owner, name, token, identity.github_token)
     except RepoUnavailable as exc:
         raise HTTPException(400, str(exc)) from None
 
@@ -133,7 +147,8 @@ async def add_repo(body: RepoCreate, identity: Identity = Depends(get_identity))
     else:
         result = await db.repos.insert_one({**fields, "savedBy": [identity.key], "createdAt": datetime.now(timezone.utc)})
         repo_id = str(result.inserted_id)
-    pipeline.start_indexing(repo_id, info["owner"], info["name"], token, llm)
+    clone_token = (token or identity.github_token) if info["private"] else None
+    pipeline.start_indexing(repo_id, info["owner"], info["name"], clone_token, llm)
     return {"repoId": repo_id, "alreadyIndexed": False}
 
 
@@ -141,12 +156,16 @@ async def add_repo(body: RepoCreate, identity: Identity = Depends(get_identity))
 async def reindex(repo_id: str, body: ReindexRequest, identity: Identity = Depends(get_identity)):
     repo = await get_repo(repo_id, identity)
     token = (body.githubToken or "").strip() or None
-    if repo.get("isPublic") is False and not token:
-        raise HTTPException(400, "Enter a GitHub access token to re-index this private repository.")
+    is_private = repo.get("isPublic") is False
+    if is_private and not (token or identity.github_token):
+        raise HTTPException(400, "Connect GitHub or enter an access token to update this private repository.")
     try:
-        await fetch_repo_info(repo["owner"], repo["name"], token)
+        info = await fetch_repo_info(repo["owner"], repo["name"], token, identity.github_token)
     except RepoUnavailable as exc:
         raise HTTPException(400, str(exc)) from None
+    if info["private"] and not is_private:
+        # Everyone can open this copy, so private code must not end up in it.
+        raise HTTPException(400, "This repository is private now. Add it again to get a copy that only you can open.")
 
     llm = await _optional_llm(identity, body.llm)
     # Matching on the status makes two quick clicks start one job.
@@ -154,7 +173,8 @@ async def reindex(repo_id: str, body: ReindexRequest, identity: Identity = Depen
         {"_id": repo["_id"], "status": {"$in": _FINISHED}}, {"$set": {"status": "queued", "worker": WORKER, "error": None}}
     )
     if claimed.modified_count:
-        pipeline.start_indexing(repo_id, repo["owner"], repo["name"], token, llm)
+        clone_token = (token or identity.github_token) if info["private"] else None
+        pipeline.start_indexing(repo_id, repo["owner"], repo["name"], clone_token, llm)
     return {"repoId": repo_id}
 
 

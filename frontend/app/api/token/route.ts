@@ -8,12 +8,12 @@ const LIFETIME_SECONDS = 60 * 60;
 export async function GET() {
   const session = await auth();
   const user = session?.user;
-  if (!user?.id) return NextResponse.json({ user: null, token: null, expiresAt: 0 });
+  if (!session || !user?.id) return NextResponse.json({ user: null, token: null, expiresAt: 0 });
 
   const secret = process.env.BACKEND_JWT_SECRET;
   const expiresAt = Math.floor(Date.now() / 1000) + LIFETIME_SECONDS;
   const token = secret
-    ? await new SignJWT()
+    ? await new SignJWT(session.github ? { gh: session.github } : {})
         .setProtectedHeader({ alg: "HS256" })
         .setSubject(user.id)
         .setAudience("repobrain-api")
@@ -22,8 +22,9 @@ export async function GET() {
     : null;
 
   return NextResponse.json({
-    user: { name: user.name ?? user.email ?? "Account", email: user.email ?? null, image: user.image ?? null },
+    user: { name: user.name ?? user.email ?? "Account", email: user.email ?? null, image: user.image ?? null, github: !!session.github },
     token,
     expiresAt: expiresAt * 1000,
+    githubAccessUrl: `https://github.com/settings/connections/applications/${process.env.GITHUB_CLIENT_ID}`,
   });
 }

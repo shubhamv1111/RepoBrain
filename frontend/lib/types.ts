@@ -13,6 +13,25 @@ export interface RepoCard {
   indexedAt: string | null;
 }
 
+/** One of the user's own repositories on GitHub. */
+export interface GitHubRepo {
+  owner: string;
+  name: string;
+  description: string;
+  private: boolean;
+  language: string | null;
+  pushedAt: string | null;
+  empty: boolean;
+}
+
+export interface GitHubRepos {
+  connected: boolean;
+  privateAccess: boolean;
+  /** There are more than the list shows. */
+  more: boolean;
+  repos: GitHubRepo[];
+}
+
 export interface FileEntry {
   path: string;
   lines: number;
@@ -158,7 +177,9 @@ export interface LLMSettings {
 }
 
 export interface Me {
-  user: { name: string; email: string | null; image: string | null } | null;
+  user: { name: string; email: string | null; image: string | null; github: boolean } | null;
   token: string | null;
   expiresAt: number;
+  /** Where the user can review or end the access they gave on GitHub. */
+  githubAccessUrl?: string;
 }

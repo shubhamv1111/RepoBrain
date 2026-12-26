@@ -1,9 +1,9 @@
 "use client";
 
-import { BookOpen, Github, KeyRound, Library, Lock, LogOut, Menu as MenuIcon, MonitorSmartphone, Settings, type LucideIcon } from "lucide-react";
+import { BookOpen, FolderGit2, Github, KeyRound, Library, LogOut, Menu as MenuIcon, MonitorSmartphone, Settings, type LucideIcon } from "lucide-react";
 import { signIn, signOut } from "next-auth/react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Dialog, Skeleton } from "@/components/ui";
 import Menu, { menuItem } from "@/components/ui/Menu";
 import { useMe } from "@/lib/queries";
@@ -22,34 +22,51 @@ function GoogleMark() {
 const BENEFITS: [LucideIcon, string][] = [
   [MonitorSmartphone, "Your repositories and conversations, on every device. What you have added so far moves with you."],
   [KeyRound, "Save your own OpenAI, Claude or Gemini key, encrypted."],
-  [Lock, "Add private repositories that only you can open."],
+  [FolderGit2, "With GitHub: pick from your own repositories. Private ones open only for you."],
 ];
 
-export function SignInButton({ variant = "secondary", className }: { variant?: "primary" | "secondary"; className?: string }) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+const go = (provider: "github" | "google", returnTo: string, scope?: string) =>
+  signIn(provider, { redirectTo: returnTo }, scope ? { scope } : undefined);
 
-  const start = (provider: "github" | "google") => {
-    setBusy(provider);
-    // Come back to the page the visitor was on.
-    signIn(provider, { redirectTo: window.location.href }).catch(() => setBusy(null));
+/** Sign in with GitHub, or connect it to the current account, with or without private repositories. */
+export function GitHubConnect({ label = "Continue with GitHub", variant = "secondary", returnTo, disabled, onStart }: { label?: string; variant?: "primary" | "secondary"; returnTo?: string; disabled?: boolean; onStart?: () => void }) {
+  const [includePrivate, setIncludePrivate] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const start = () => {
+    setBusy(true);
+    onStart?.();
+    // GitHub offers no read-only access to private repositories; "repo" is the only choice.
+    go("github", returnTo ?? window.location.href, `read:user user:email${includePrivate ? " repo" : ""}`).catch(() => setBusy(false));
   };
+  return (
+    <div>
+      <Button variant={variant} className="h-11 w-full" busy={busy} disabled={disabled} onClick={start}>{!busy && <Github className="size-4" />} {label}</Button>
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm text-soft hover:text-fg">
+        <input type="checkbox" checked={includePrivate} onChange={(e) => setIncludePrivate(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-brand" />
+        <span>Include my private repositories
+          {includePrivate && <span className="mt-1 block text-xs leading-5 text-dim">GitHub will ask for “full control”, because it has no read-only option for this. RepoBrain only reads the ones you open.</span>}
+        </span>
+      </label>
+    </div>
+  );
+}
+
+export function SignInButton({ variant = "secondary", className, returnTo, children = "Sign in" }: { variant?: "primary" | "secondary"; className?: string; returnTo?: string; children?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"github" | "google" | null>(null);
 
   return (
     <>
-      <Button variant={variant} className={className} onClick={() => setOpen(true)}>Sign in</Button>
+      <Button variant={variant} className={className} onClick={() => setOpen(true)}>{children}</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Sign in to RepoBrain">
         <ul className="mb-6 space-y-3.5">
           {BENEFITS.map(([Icon, text]) => <li key={text} className="flex gap-3 text-sm leading-6 text-soft"><Icon className="mt-1 size-4 shrink-0 text-brand" />{text}</li>)}
         </ul>
-        <div className="grid gap-2.5">
-          <Button className="h-11" busy={busy === "github"} disabled={!!busy} onClick={() => start("github")}>
-            {busy !== "github" && <Github className="size-4" />} Continue with GitHub
-          </Button>
-          <Button className="h-11" busy={busy === "google"} disabled={!!busy} onClick={() => start("google")}>
-            {busy !== "google" && <GoogleMark />} Continue with Google
-          </Button>
-        </div>
+        <GitHubConnect variant="primary" returnTo={returnTo} disabled={busy === "google"} onStart={() => setBusy("github")} />
+        <div className="my-5 flex items-center gap-3 text-xs text-dim before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">or</div>
+        <Button className="h-11 w-full" busy={busy === "google"} disabled={!!busy} onClick={() => { setBusy("google"); go("google", returnTo ?? window.location.href).catch(() => setBusy(null)); }}>
+          {busy !== "google" && <GoogleMark />} Continue with Google
+        </Button>
       </Dialog>
     </>
   );
