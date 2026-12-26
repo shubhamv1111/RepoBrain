@@ -1,3 +1,5 @@
+<img src="docs/brand/logo.svg" alt="" width="72" />
+
 # RepoBrain
 
 Understand any GitHub repository. Paste a link and get a summary, an architecture diagram, a map of how the files depend on each other, and a chat that answers questions with links to the exact lines of code.
